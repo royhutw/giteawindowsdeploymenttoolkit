@@ -2,6 +2,8 @@
 
 This document defines the initial PSD1 configuration contract for `Gitea.Config`. The PSD1 file is loaded with `Import-PowerShellDataFile` and must be fully validated before any destructive or external operation.
 
+The validator rejects unknown sections/properties so misspellings cannot be silently ignored. Example values such as `PINNED_VERSION` are documentation placeholders, not acceptable release values. Use explicit release versions; `latest` is prohibited.
+
 ## General
 
 | Key | Type | Required | Allowed / Rules |
@@ -55,7 +57,7 @@ Package manifest entries for Gitea, Runner, PostgreSQL, and WinSW must include v
 | `Database.Name` | string | Conditional | Required for PostgreSQL |
 | `Database.User` | string | Conditional | Required for PostgreSQL; must not be `postgres` |
 
-Database Engine is immutable after the installation lock is completed.
+PostgreSQL-only connection values and the `PostgreSQL` section must be omitted for SQLite. A SingleHost PostgreSQL deployment must use a loopback host and listen address. Database Engine is immutable after the installation lock is completed.
 
 ## PostgreSQL
 
@@ -111,6 +113,8 @@ Do not define `Admin.Password` in this file.
 | `Runner.Labels` | string[] | Conditional | Explicit labels; require `windows-host` for Host Mode |
 | `Runner.WorkDirectory` | string | Conditional | Absolute path; must not overlap Gitea Data or Database paths |
 
+For an enabled Windows Host Runner, the work directory must be under `Paths.Runner`, include the `windows-host` label, and must not use Linux/macOS labels. Service accounts, groups, and Windows service names must be distinct.
+
 ## Service
 
 | Key | Type | Required | Allowed / Rules |
@@ -165,3 +169,5 @@ The validator must reject configurations that:
 - contain forbidden secret keys or plaintext secret values;
 - use unpinned package versions;
 - repeat a completed installation without an explicit operation mode.
+
+`Gitea.Config` performs structural and cross-section checks only. Host-dependent checks such as file existence, port availability, installed services, account state, ACLs, package contents, and installation-lock comparisons belong to preflight and state-management operations.
