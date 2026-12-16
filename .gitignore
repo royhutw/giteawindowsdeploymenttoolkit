@@ -1,0 +1,18 @@
+# Local and generated files
+*.log
+*.tmp
+*.lock
+*.coverage.xml
+TestResults/
+
+# Secrets and private data
+*.pfx
+*.p12
+*.key
+*.pem
+secrets/
+State/
+
+# Downloaded packages
+Packages/
+packages/
