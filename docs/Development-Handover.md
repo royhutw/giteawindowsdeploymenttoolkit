@@ -183,6 +183,6 @@ Invoke-Pester -Path .\tests\Unit
 
 ## 10. 接手開發時需要特別注意的事項
 
-本次 Gitea.Restore 模組、單元測試與文件變更尚未提交。開始下一項工作前執行 `git status --short --branch` 確認實際工作樹；不要還原或覆蓋任何既有或本次未提交的變更。
+Gitea.Restore 目標路徑 preflight、單元測試與模組文件已包含於提交 `023fd0d`。本次交接紀錄更新尚未提交；開始下一項工作前執行 `git status --short --branch` 確認實際工作樹，並保留任何未提交變更。
 
 換機或開始新工作時仍應先確認 `git status --short --branch`，再閱讀 [Guide.md](../Guide.md)、[設定 Schema](../config/schema/config.schema.md) 和對應模組文件；尤其不可把 README 的限制略過，也不要將 `PINNED_VERSION` 佔位設定當成實際部署參數。
