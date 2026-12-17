@@ -2,4 +2,6 @@
 
 Backup and restore are separate operations. Implementations must preserve a consistent database, repository, data, configuration, secret, manifest, and service-state set.
 
+The current [Gitea.Backup module](../modules/Gitea.Backup/README.md) implements only a read-only destination path preflight. It does not create backups, establish service or database consistency, generate manifests or hashes, encrypt artifacts, or enforce retention. No Restore implementation is available yet.
+
 See [Guide.md](../Guide.md) for the detailed workflow and migration acceptance requirements.

@@ -4,7 +4,7 @@
 
 **依據：**目前 repository、專案規格文件與交談中的開發／測試結果。
 
-**狀態：**Logging／Audit、Account、WinSW manifest-verified binary staging、Service 唯讀狀態查詢、Report 固定欄位產生器、Firewall 非變更規則計畫、Security 私鑰路徑檢查與 Runner 目標路徑 preflight 已完成目前切片；端到端部署及 VM 整合驗收尚未完成。
+**狀態：**Logging／Audit、Account、WinSW manifest-verified binary staging、Service 唯讀狀態查詢、Report 固定欄位產生器、Firewall 非變更規則計畫、Security 私鑰路徑檢查、Runner 目標路徑 preflight 與 Backup 目的地路徑 preflight 已完成目前切片；端到端部署及 VM 整合驗收尚未完成。
 
 > 狀態用語：**已完成**表示模組範圍內已實作；**已驗證**表示有測試或檢查證據；**尚未測試**表示未在所述環境執行；**待確認**表示仍需決策或上游證據。
 
@@ -32,6 +32,7 @@
 | [Gitea.Config](../modules/Gitea.Config/Gitea.Config.psm1) | 以 `Import-PowerShellDataFile` 載入 PSD1；檢查欄位、型別、版本、路徑、連接埠及跨欄位規則；載入權威 Package Manifest 並比對選定產品版本／通道；正規化設定路徑；產生遮蔽敏感值的設定差異。 | **已實作、已單元測試。**Manifest 跨比對只接受目前 Windows amd64 選擇；不負責主機預檢或變更服務。 |
 | [Gitea.State](../modules/Gitea.State/Gitea.State.psm1) | 設定 hash、安裝狀態讀寫與轉移、retry-safe 續跑、install lock；JSON 使用同目錄暫存檔及原子替換。 | **已實作、已單元測試。**雜湊不是防竄改簽章；ACL 和操作級互斥尚未完成。詳見 [Gitea.State README](../modules/Gitea.State/README.md)。 |
 | [Gitea.Download](../modules/Gitea.Download/Gitea.Download.psm1) | Package Manifest schema v2 驗證及載入；依名稱、精確版本、通道、平台、架構選取項目；Online／Offline 共用同一 Manifest 與 SHA-256 驗證；暫存後驗證、拒絕覆寫不同檔案、`-WhatIf`。 | **已實作、已單元測試；僅限此模組範圍。**唯讀 Manifest 不含實際取得日期；不驗證發布者簽章或二進位檔真實版本／架構／格式。正式 release lock entries 尚未決定。 |
+| [Gitea.Backup](../modules/Gitea.Backup/Gitea.Backup.psm1) | 唯讀檢查明確指定的備份目的地與來源路徑；拒絕詞法路徑重疊，回報目的地 absent／empty／non-empty，拒絕目標路徑鏈上的 reparse point。 | **僅完成目的地路徑 preflight 切片並已單元測試。**不建立備份、不驗證來源清單完整性、磁碟／空間、ACL、服務或資料庫一致性，也不產生 Manifest／Hash 或加密。 |
 | [Gitea.Database](../modules/Gitea.Database/Gitea.Database.psm1) | SQLite 資料庫路徑的唯讀前置檢查；驗證目錄存在、檔案路徑位於資料庫目錄內，回報目標是否已存在。 | **僅完成 SQLite path-preflight 切片並已單元測試。**不建立／開啟資料庫、不驗證 SQLite 格式或完整性，也不初始化 Gitea schema。 |
 | [Gitea.Server](../modules/Gitea.Server/Gitea.Server.psm1) | 唯讀檢查 Server／Data target 路徑，並回報 TCP port 是否出現在系統 active listener 清單。 | **僅完成 path／port preflight 切片並已單元測試。**不保留 port、不檢查服務、ACL、Gitea Binary 或版本相容性。 |
 | [Gitea.Logging](../modules/Gitea.Logging/Gitea.Logging.psm1) | 固定欄位的 JSON Lines Operational／Audit event、輸入 allowlist、固定錯誤摘要、`-WhatIf`。 | **已實作、已單元測試。**不建立日誌目錄、不設 ACL、不輪替；呼叫端負責路徑、保護、保留與同檔寫入序列化。 |
@@ -43,11 +44,11 @@
 | [Gitea.Firewall](../modules/Gitea.Firewall/Gitea.Firewall.psm1) | 驗證 Gitea configuration，產生僅含 Gitea HTTP／可選 HTTPS 的 inbound TCP rule plan；來源、Profile、Port、名稱與描述明確。 | **僅完成非變更規則計畫並已單元測試。**不列舉、建立、修改或移除實際防火牆規則；Profile 尚未納入 PSD1 schema。 |
 | [Gitea.Security](../modules/Gitea.Security/Gitea.Security.psm1) | 唯讀確認私鑰檔存在、位於明確指定的 repository root 之外，且 key／repository path chain 不含 reparse point；不讀取 key 內容。 | **僅完成私鑰路徑檢查切片並已單元測試。**不檢查 ACL、金鑰格式／內容或憑證信任，不產生／輪替金鑰，也不實作 Secret Provider。 |
 
-其他實作細節見 [Gitea.Common README](../modules/Gitea.Common/README.md)、[Gitea.Config README](../modules/Gitea.Config/README.md)、[Gitea.State README](../modules/Gitea.State/README.md)、[Gitea.Download README](../modules/Gitea.Download/README.md)、[Gitea.Logging README](../modules/Gitea.Logging/README.md)、[Gitea.Account README](../modules/Gitea.Account/README.md)、[Gitea.WinSW README](../modules/Gitea.WinSW/README.md)、[Gitea.Service README](../modules/Gitea.Service/README.md)、[Gitea.Report README](../modules/Gitea.Report/README.md)、[Gitea.Firewall README](../modules/Gitea.Firewall/README.md)、[Gitea.Security README](../modules/Gitea.Security/README.md) 與 [Unit Tests README](../tests/Unit/README.md)。
+其他實作細節見 [Gitea.Common README](../modules/Gitea.Common/README.md)、[Gitea.Config README](../modules/Gitea.Config/README.md)、[Gitea.State README](../modules/Gitea.State/README.md)、[Gitea.Download README](../modules/Gitea.Download/README.md)、[Gitea.Backup README](../modules/Gitea.Backup/README.md)、[Gitea.Logging README](../modules/Gitea.Logging/README.md)、[Gitea.Account README](../modules/Gitea.Account/README.md)、[Gitea.WinSW README](../modules/Gitea.WinSW/README.md)、[Gitea.Service README](../modules/Gitea.Service/README.md)、[Gitea.Report README](../modules/Gitea.Report/README.md)、[Gitea.Firewall README](../modules/Gitea.Firewall/README.md)、[Gitea.Security README](../modules/Gitea.Security/README.md) 與 [Unit Tests README](../tests/Unit/README.md)。
 
 ## 3. 最近完成的模組及進度
 
-最近完成的工作依序包括 **Gitea.Runner target-path preflight、Gitea.Security 私鑰路徑檢查、Gitea.Firewall rule plan、Gitea.Report deployment summary、Gitea.Service 唯讀狀態查詢、Gitea.WinSW binary staging、Gitea.Download、Gitea.Logging、Gitea.Account、Gitea.Database SQLite path-preflight、Gitea.Server target-path preflight**：
+最近完成的工作依序包括 **Gitea.Backup destination-path preflight、Gitea.Runner target-path preflight、Gitea.Security 私鑰路徑檢查、Gitea.Firewall rule plan、Gitea.Report deployment summary、Gitea.Service 唯讀狀態查詢、Gitea.WinSW binary staging、Gitea.Download、Gitea.Logging、Gitea.Account、Gitea.Database SQLite path-preflight、Gitea.Server target-path preflight**：
 
 - **Logging：**JSON Lines，呼叫端明確提供路徑；模組不建立目錄、不管理 ACL 或輪替。欄位採固定 schema／allowlist，不接受自由文字、例外訊息、程序輸出或命令列。
 - **Account：**只負責本機 group/user 建立與 membership；先寫 Audit 開始事件，logger 失敗時不開始修改。操作失敗不自動回滾已建立資源，安全重跑可續做。
@@ -60,14 +61,16 @@
 - **Firewall：**`New-GiteaFirewallRulePlan` 只依有效設定產生 HTTP 與可選 HTTPS 的固定 allow-rule plan；不執行 NetSecurity cmdlet、不包含 PostgreSQL／SSH Port。呼叫端必須明確提供 Profile，因目前 schema 尚無 Profile 欄位。
 - **Security：**`Test-GiteaPrivateKeyLocation` 僅檢查私鑰檔案存在、在 repository root 外，並拒絕 key 或 repository path chain 上的 reparse point；不讀 key bytes。ACL、格式檢查、Secret Provider 和 key lifecycle 未實作。
 - **Runner：**`Test-GiteaRunnerTargetPaths` 僅檢查 Runner／WorkDirectory 是否為絕對路徑、工作目錄是否在 Runner 路徑內、是否與 Data／Database 重疊、目標狀態及 path chain 上的 reparse point；不建立或修改目錄。Runner CLI、設定格式、註冊 Token 傳遞及服務仍待 pinned release 文件與安全流程確認。
-- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **142 passed、0 failed**。Runner 路徑測試只使用 Pester 暫存目錄，沒有操作 Runner、服務或正式資料。
+- **Backup：**`Test-GiteaBackupTargetPaths` 僅對呼叫端提供的來源路徑執行詞法重疊檢查，並唯讀回報目的地狀態；它不會確認來源清單完整，也不確認目的地位於另一個 volume。實際一致性備份、Manifest／Hash、加密及保留策略仍未實作。
+- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **152 passed、0 failed**。Backup 測試僅使用 Pester 暫存目錄；沒有建立備份、讀取正式資料或操作服務。
 
 ## 4. 尚未完成的功能
 
 依 [Guide.md](../Guide.md) 的模組規劃和現有檔案盤點：
 
 - **Phase 1 部分完成：**Config、Logging／Audit、State／Lock、Download、Account、WinSW manifest-verified binary staging、Service 唯讀狀態查詢，以及 Database／Server／Runner 的唯讀 preflight 已有實作；SQLite 初始化、Gitea Admin 建立、Windows Service 管理、基本健康檢查及流程入口尚未完成。
-- **尚無 PowerShell 模組實作的目錄：**Gitea.Backup、Gitea.Restore。這些目錄目前主要有 README／規格。
+- **尚無 PowerShell 模組實作的目錄：**Gitea.Restore。該目錄目前主要有 README／規格。
+- **Backup 後續工作：**目前只有目的地路徑 preflight；維護窗口、服務停止／恢復流程、SQLite／PostgreSQL 一致性策略、備份封裝與必要元件驗證、Manifest／Hash、加密、Volume／空間檢查及保留政策都未完成。
 - **Runner 後續工作：**目前只有唯讀目標路徑 preflight；binary/config、註冊、Token 安全傳遞、服務、ACL、健康檢查和 Host Runner 資源限制尚未實作。
 - **Security 後續工作：**目前只有私鑰路徑檢查；Secret Provider、金鑰產生／持久化／輪替、ACL 和憑證信任仍待政策與驗證。
 - **Report 後續工作：**目前只有 deployment summary 字串產生；Lifecycle integration、操作／Audit 報告、受保護輸出檔、ACL 與 retention 尚未完成。
@@ -152,6 +155,7 @@
 5. **建立 disposable VM 整合驗收。**驗證真實服務、ACL、重開機、自動啟動與安裝中斷續跑；不要用本機正式服務代替。
 6. **確認產品版本與正式來源後，建立並人工核准 Package Manifest entries。**不要猜 Release URL 或 SHA-256；之後再決定來源信任、簽章或二進位內容驗證策略。
 7. **選定 Runner release 並查核該版本官方文件。**確認執行檔名稱、Windows 支援、設定格式、註冊及 Token 傳遞方式後，再實作 Runner binary/config/registration；不得推定 `gitea-runner.exe` 或 `act_runner.exe` 跨版本通用。
+8. **制定 Backup 操作政策後再實作真正備份。**先確定停止／恢復服務的失敗復原、SQLite／PostgreSQL 備份方法、Manifest schema、加密金鑰來源、目的地 Volume／保留策略，再於 disposable VM 驗證一致性；不要把本次路徑 preflight 當作可用備份。
 
 ## 9. 開發環境、相依套件及必要設定
 
@@ -170,12 +174,12 @@
 Invoke-Pester -Path .\tests\Unit
 ```
 
-最新完整單元測試在 Windows PowerShell 5.1 和 PowerShell 7 各為 **142 passed、0 failed**；線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組；Service 測試 mock `Get-Service`，未修改服務；Security 與 Runner 測試僅使用 Pester 暫存目錄；Firewall 測試僅建立記憶體中的規則計畫，Report 測試只產生記憶體字串；WinSW 測試只使用暫存檔案，未連接服務。
+最新完整單元測試在 Windows PowerShell 5.1 和 PowerShell 7 各為 **152 passed、0 failed**；線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組；Service 測試 mock `Get-Service`，未修改服務；Security、Runner 與 Backup 測試僅使用 Pester 暫存目錄；Firewall 測試僅建立記憶體中的規則計畫，Report 測試只產生記憶體字串；WinSW 測試只使用暫存檔案，未連接服務。
 
 **尚未安裝或驗證：**Gitea、Runner、PostgreSQL、WinSW 的正式版本與安裝設定。專案目前沒有可執行的端到端部署流程，也沒有可據以確認這些產品相容性的整合測試。
 
 ## 10. 接手開發時需要特別注意的事項
 
-本次 Gitea.Runner 模組、單元測試與文件變更尚未提交。開始下一項工作前執行 `git status --short --branch` 確認實際工作樹；不要還原或覆蓋任何既有或本次未提交的變更。
+本次 Gitea.Backup 模組、單元測試與文件變更尚未提交。開始下一項工作前執行 `git status --short --branch` 確認實際工作樹；不要還原或覆蓋任何既有或本次未提交的變更。
 
 換機或開始新工作時仍應先確認 `git status --short --branch`，再閱讀 [Guide.md](../Guide.md)、[設定 Schema](../config/schema/config.schema.md) 和對應模組文件；尤其不可把 README 的限制略過，也不要將 `PINNED_VERSION` 佔位設定當成實際部署參數。
