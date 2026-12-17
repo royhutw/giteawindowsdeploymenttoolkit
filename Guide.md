@@ -25,8 +25,8 @@ PowerShell 指令與 PSD1 參數檔管理：
 -   PostgreSQL 或 SQLite 資料庫選擇、初始化及連線設定。
 -   Gitea 資料庫初始化與 Gitea 管理員建立。
 -   Gitea 必要安全金鑰預先產生與持久保存。
--   Gitea Windows Service 建立與管理。
--   Gitea Actions Runner 下載、註冊與 Windows Service 管理。
+-   透過 WinSW 管理 Gitea Windows Service；WinSW 的下載、版本鎖定、完整性驗證與設定由 Toolkit 統一處理。
+-   Gitea Actions Runner 下載、註冊與 Windows Service 管理，並共用 WinSW 管理元件。
 -   Runner 專用 Windows Local Group、Local User、密碼及權限管理。
 -   Windows Firewall 規則管理。
 -   HTTP 初始部署，預留 HTTPS 與自建 CA / Self-signed Server Certificate
@@ -122,7 +122,7 @@ Gitea Server 與 Runner 是獨立發布的產品，版本號不應假設同步�
 -   Gitea Version
 -   Runner Version
 -   PostgreSQL Version
--   Service Wrapper Version
+-   WinSW Version（固定版本；正式部署不得使用未核准的預發布版）
 -   下載平台與架構（例如 Windows amd64）
 -   每個套件的 SHA-256
 -   必要時的官方簽章驗證資訊
@@ -142,11 +142,11 @@ Gitea Server 與 Runner 是獨立發布的產品，版本號不應假設同步�
 -   Gitea：官方 Gitea Releases。
 -   Gitea Runner：官方 Runner Releases。
 -   PostgreSQL：官方 PostgreSQL Windows 發行管道或經核准的發行來源。
--   WinSW：官方 WinSW Releases。
+-   WinSW：官方 WinSW Releases；只允許使用設定檔鎖定且經驗證的 Release。
 
-每個下載套件需驗證
-SHA-256。若上游提供簽章或可驗證的發布證明，應一併驗證。SHA-256
-若只是從同一個未驗證來源取得，只能偵測下載後損壞，不能單獨證明來源可信。
+每個下載套件需驗證 SHA-256。若上游提供簽章或可驗證的發布證明，應一併驗證。SHA-256 若只是從同一個未驗證來源取得，只能偵測下載後損壞，不能單獨證明來源可信。
+
+**WinSW 版本政策：** Toolkit 必須鎖定明確的 WinSW Release、平台架構、下載 URL 與 SHA-256。預設拒絕預發布版本；若要採用預發布版，必須透過明確的設定選項及人工核准。不可在每次部署時自動追蹤 `latest`。WinSW 2.x 與 3.x 的命令列、設定 XML 及相容性應以選定 Release 的文件和實測為準，不可混用不同主版本的範例。
 
 ------------------------------------------------------------------------
 
@@ -186,6 +186,7 @@ Gitea-Windows-Toolkit/
 │   ├── Gitea.Security/
 │   ├── Gitea.Server/
 │   ├── Gitea.Runner/
+│   ├── Gitea.WinSW/
 │   ├── Gitea.Service/
 │   ├── Gitea.Firewall/
 │   ├── Gitea.State/
@@ -302,7 +303,8 @@ C:\Gitea\
   Accounts     Gitea、PostgreSQL、Runner 的服務帳號設定
   Security     Secret Provider、金鑰產生與儲存策略
   Admin        Gitea 初始管理員 User、Email、密碼來源
-  Service      Service Wrapper、服務名稱、啟動類型、復原設定
+  WinSW        版本、下載模式、安裝路徑、SHA-256、預發布版政策
+  Service      Wrapper 選擇、服務名稱、啟動類型、復原設定與服務帳號
   Runner       是否安裝、部署位置、版本、名稱、Labels、工作目錄
   Firewall     啟用與否、Port、來源網段
   TLS          HTTP / HTTPS、憑證來源、CA 信任設定
@@ -403,10 +405,33 @@ C:\Gitea\
         WorkDirectory = "C:\Gitea\Runner\Work"
     }
 
+    WinSW = @{
+        Enabled = $true
+        Version = "PINNED_WINSW_VERSION"
+        ReleaseChannel = "Stable" # Stable / PreRelease（PreRelease 必須人工核准）
+        DownloadMode = "Online" # Online / Offline
+        OfflinePackagePath = $null
+        InstallPath = "C:\Gitea\Tools\WinSW"
+        VerifyHash = $true
+        SHA256 = "PINNED_SHA256"
+    }
+
     Service = @{
         Wrapper = "WinSW"
-        GiteaServiceName = "Gitea"
-        RunnerServiceName = "GiteaRunner"
+        Gitea = @{
+            Enabled = $true
+            ServiceName = "Gitea"
+            DisplayName = "Gitea Server"
+            StartupType = "Automatic"
+            WorkingDirectory = "C:\Gitea\Server"
+        }
+        Runner = @{
+            Enabled = $true
+            ServiceName = "GiteaRunner"
+            DisplayName = "Gitea Actions Runner"
+            StartupType = "Automatic"
+            WorkingDirectory = "C:\Gitea\Runner"
+        }
     }
 
     Firewall = @{
@@ -656,18 +681,51 @@ Gitea 官方 Database Preparation 文件指出 PostgreSQL
 
 ## 8. Windows Service 管理
 
-### 8.1 Service Wrapper
+### 8.1 Service Wrapper 與 WinSW 整合策略
 
-優先評估 WinSW，將 Gitea Server 與 Runner 的前景程序包裝為 Windows
-Service。
+**架構決策：採用 WinSW 作為本專案第一版的標準 Windows Service Wrapper。** WinSW 不應被視為 Gitea 或 Runner 專屬安裝步驟，而是由 Toolkit 共用的相依元件；Gitea 與 Runner 各自擁有獨立的 WinSW 設定檔、服務名稱、工作目錄、日誌及服務身分。
 
-第一版不要求使用 NSSM；若選擇其他
-Wrapper，必須說明理由、版本、授權、設定方式與維護策略。
+WinSW 的責任範圍：
 
-Gitea Runner 官方 Windows 文件指出 Runner 本身沒有 Service Installer
-子命令，可透過 Service Wrapper 或開機排程執行。
+- 將指定的前景執行檔包裝成 Windows Service。
+- 依個別服務的 XML 設定啟動程序、工作目錄、參數、輸出日誌及停止行為。
+- 提供服務安裝、移除、啟動、停止、重新啟動及狀態操作（實際命令以鎖定版本的 CLI Help 為準）。
 
-### 8.2 Service 設定
+Toolkit 的責任範圍：
+
+- 下載 WinSW 官方 Release，支援 Online / Offline 套件來源。
+- 鎖定版本、架構、來源 URL，驗證 SHA-256；記錄套件版本及驗證結果。
+- 將 WinSW 放在獨立工具目錄，不與 Gitea Binary、Runner Binary 或資料目錄混放。
+- 依版本規則產生或部署 Wrapper 執行檔與對應 XML，並先驗證 XML 設定。
+- 建立及設定服務帳號、Service Logon Right、NTFS ACL、啟動類型、復原策略及防火牆（如適用）。
+- 安裝或更新服務前備份現有 XML 與狀態；失敗時停止後續步驟並留下可復原資訊。
+- 以 Service Control Manager 狀態及應用程式健康檢查雙重驗證服務。
+
+**WinSW 版本與檔名注意：** WinSW 的 Release 版本、執行檔命名慣例、XML Schema 及 CLI 行為可能隨主版本改變。實作時必須依鎖定 Release 的官方文件驗證；不可把網路上不同主版本的範例拼接使用。正式部署預設只採穩定 Release，預發布版必須經人工核准及整合測試。
+
+**服務設定與秘密：** WinSW XML 可以包含服務執行設定，但不得把密碼、Runner Registration Token、Gitea Secret 或其他秘密寫入 XML、命令列、一般 Log 或 Repository。服務帳號應由 Toolkit 透過受控的 Windows Service Control Manager 設定流程配置；若特定 WinSW 版本的帳號設定方式必須將密碼寫入 XML，則不得採用該方式。密碼只能透過核准的 Secret Provider 取得，並避免出現在程序命令列及診斷輸出。
+
+**第一版範圍：** Phase 1 先完成 WinSW 下載與驗證、Gitea XML 產生、Gitea Service 安裝／啟停／狀態檢查。Runner 在 Phase 4 再重用同一個 WinSW 模組。第一版不需要另外導入 NSSM；若未來更換 Wrapper，必須提出 ADR，說明功能、授權、版本、遷移與維護理由。
+
+Gitea Runner 官方 Windows 文件指出 Runner 本身沒有 Service Installer 子命令，可透過 Service Wrapper 或開機排程執行；本專案選擇共用 WinSW 方式管理 Runner Service。
+
+### 8.2 WinSW 套件與目錄管理
+
+建議 WinSW 套件目錄與服務執行目錄分離，例如：
+
+```text
+C:\Gitea\Tools\WinSW\<version>\
+C:\Gitea\Services\Gitea\GiteaService.exe
+C:\Gitea\Services\Gitea\GiteaService.xml
+C:\Gitea\Services\Runner\GiteaRunner.exe
+C:\Gitea\Services\Runner\GiteaRunner.xml
+```
+
+以上是目錄示意；實際 Wrapper 執行檔是否需依 XML 檔名重新命名，必須依鎖定 WinSW 版本確認。不要直接覆蓋正在使用的 Wrapper Binary；升級時先停止服務、備份設定、部署新版本並執行驗證，失敗則回復舊版。
+
+離線部署時，離線套件目錄必須包含 WinSW Binary 及經核准的 SHA-256 清單。Toolkit 不得因找不到離線套件而靜默改成連網下載。
+
+### 8.3 Service 設定
 
 每個 Service 必須明確定義：
 
@@ -686,7 +744,7 @@ Gitea Runner 官方 Windows 文件指出 Runner 本身沒有 Service Installer
 
 Gitea Service、PostgreSQL Service、Runner Service 的帳號必須分開。
 
-### 8.3 服務啟動與失敗復原
+### 8.4 服務啟動與失敗復原
 
 -   設定合理的 Automatic / Delayed Start。
 -   設定失敗復原策略。
@@ -1115,7 +1173,9 @@ Backup: Not Yet Created
 
   Gitea.Runner                        Runner Binary、設定、Token、註冊、驗證
 
-  Gitea.Service                       WinSW 安裝、服務設定、啟停與復原
+  Gitea.WinSW                         WinSW 版本鎖定、下載、Hash 驗證、離線套件與 Wrapper Binary 管理
+
+  Gitea.Service                       Gitea / Runner 的 WinSW XML 產生、服務安裝、帳號設定、啟停、狀態與復原
 
   Gitea.Firewall                      Windows Firewall 規則管理
 
@@ -1274,8 +1334,9 @@ Copilot Instructions
 -   Account Module。
 -   SQLite Gitea 安裝。
 -   Gitea Admin 建立。
--   Gitea Windows Service。
--   基本健康檢查。
+-   WinSW 下載／離線套件與 SHA-256 驗證。
+-   Gitea WinSW XML 產生及設定驗證。
+-   Gitea Windows Service 安裝、啟停、狀態與健康檢查。
 
 **完成條件：** 在乾淨測試 VM
 可重複安裝；重跑不會破壞資料；服務重開機可正常啟動。
@@ -1313,7 +1374,7 @@ Copilot Instructions
 -   Local Group / User。
 -   Runner Registration Token。
 -   Runner 註冊。
--   Runner Windows Service。
+-   Runner Windows Service（重用 WinSW 模組）。
 -   Host Label。
 -   Runner 健康檢查。
 -   Separate Runner Host 部署。
@@ -1444,7 +1505,7 @@ Unit Test 不應要求真實安裝 PostgreSQL 或修改正式 Windows Service。
   Gitea                第一版鎖定版本
   Runner               第一版鎖定版本及 CLI 名稱
   PostgreSQL           第一版鎖定版本與安裝方式
-  Service Wrapper      WinSW 版本及授權
+  WinSW                第一版鎖定 Release、主版本、授權、SHA-256 與 XML Schema 相容性
   Gitea Admin          選定版本的非互動建立帳號 CLI
   Runner Token         選定版本的 Instance-level Token 取得方式
   Runner Host Labels   最終命名與允許的 Repository
@@ -1500,16 +1561,25 @@ Unit Test 不應要求真實安裝 PostgreSQL 或修改正式 Windows Service。
 -   [Windows Security Policy
     Settings](https://learn.microsoft.com/windows/security/threat-protection/security-policy-settings/)
 
+### WinSW
+
+-   [WinSW GitHub Repository](https://github.com/winsw/winsw)
+-   [WinSW Releases](https://github.com/winsw/winsw/releases)
+-   [WinSW 2.x Documentation](https://winsw.github.io/v2/)
+-   [WinSW 3.x Documentation](https://winsw.github.io/v3/)
+
+WinSW 文件連結可能隨版本調整。實作時應以實際鎖定 Release 所附文件、設定範例及 `--help` 輸出為準。
+
 ------------------------------------------------------------------------
 
 ## 21. 最終設計結論
 
 本專案應以 **PowerShell 5.1 + PSD1 + Modular Architecture + State
-Machine** 為基礎。
+Machine + WinSW** 為基礎。WinSW 是共用的 Windows Service Wrapper；第一階段先整合 Gitea Service，Runner 階段再重用。
 
 最重要的設計優先順序：
 
-1.  安全的服務身分與權限管理。
+1.  安全的服務身分與權限管理；WinSW 僅負責包裝程序，不取代 Windows 權限控管。
 2.  Gitea 與 DB 可重複、可預測地安裝。
 3.  安全金鑰與秘密的持久保存。
 4.  Runner Host Mode 的最小權限及信任邊界。
