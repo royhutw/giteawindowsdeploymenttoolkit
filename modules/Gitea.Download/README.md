@@ -1,17 +1,18 @@
 # Gitea.Download
 
-Acquires explicitly pinned package files from a reviewed HTTPS source or an offline package directory, verifies SHA-256, and writes `packages.manifest.json` in the package cache.
+Acquires explicitly pinned package files from one authoritative JSON package manifest. Online and Offline modes use the same validated package entry and verify acquired bytes against its SHA-256.
 
 Public commands:
 
-- `Test-GiteaPackageManifest` validates schema version, package identity, source URL, file name, SHA-256, UTC acquisition date, and duplicate identities/file names. Unknown fields are rejected rather than silently discarded.
-- `Test-GiteaPackageFile` checks a file against one package entry's expected SHA-256.
-- `Get-GiteaPackage` stages an online or offline package, verifies its bytes before moving it into the existing destination directory, then atomically updates the package manifest.
+- `Import-GiteaPackageManifest` loads a JSON manifest and rejects malformed JSON, unsupported fields, invalid package metadata, duplicate identities/file names, and invalid PreRelease approval records.
+- `Test-GiteaPackageManifest` returns structural validation results for schema version 2 manifests.
+- `Test-GiteaPackageFile` checks a file against one validated package entry's expected SHA-256.
+- `Get-GiteaPackage` selects a package by name, exact version, release channel, platform, and architecture from the manifest, then stages and verifies it before no-clobber placement in the existing destination directory.
 
-Each package entry contains `Name`, `Version`, `Platform`, `Architecture`, `Source`, `FileName`, `SHA256`, and `DownloadedAtUtc`. The manifest is a versioned JSON object with a `Packages` array. The package cache directory must already exist. Existing destination files are never overwritten; an untracked verified file can be added only when its original download date is supplied. Offline imports require that original date unless an existing manifest entry already records it.
+Each package entry requires `Name`, `Version`, `ReleaseChannel`, `Platform`, `Architecture`, `Source`, `FileName`, and `SHA256`. PreRelease entries also require `Approval` with `ApprovedBy`, UTC `ApprovedAtUtc`, matching `PackageVersion`, matching `SHA256`, and `Rationale`. Stable entries must not contain `Approval`. Rationale must be sanitized and contain no secrets. Unknown fields are rejected.
+
+The manifest is a versioned JSON lock file with `SchemaVersion: 2` and a `Packages` array. The module reads but never rewrites it; the package destination directory contains only acquired package files, not a second manifest that could become a competing source of truth. `Get-GiteaPackage` returns the path of the manifest it validated. Offline mode requires an existing package directory and the exact manifest `FileName`; it does not fall back to the network.
 
 The module requires a public HTTPS source without URL credentials, query strings, or fragments; source URLs must also be reviewed to ensure their path contains no secrets. It does not choose release URLs, establish source authenticity, inspect archive contents or executable version/architecture, or verify signatures. The manifest's expected hash must come from a separately reviewed source; a hash obtained from the same untrusted server detects transfer corruption but does not prove publisher identity. Signature verification remains unimplemented until a pinned verification method and trust policy are approved.
 
-If package bytes are downloaded and verified but writing the manifest fails, the verified package may remain in the cache without a manifest entry; a later run can verify the existing file and complete the manifest. No partial staging file is retained.
-
-Serialize acquisitions that update the same package cache; the module atomically replaces the manifest but does not coordinate concurrent callers.
+The PreRelease Approval record is an auditable data record; the module validates required fields and version/hash consistency but does not cryptographically authenticate the approver. Manifest changes require the project's authorized human review process.

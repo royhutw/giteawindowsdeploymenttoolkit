@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 
 $commonModulePath = Join-Path $PSScriptRoot '..\Gitea.Common\Gitea.Common.psd1'
 Import-Module -Name $commonModulePath -ErrorAction Stop
+$downloadModulePath = Join-Path $PSScriptRoot '..\Gitea.Download\Gitea.Download.psd1'
+Import-Module -Name $downloadModulePath -ErrorAction Stop
 
 function Test-GiteaDictionary {
     param([object]$Value)
@@ -38,6 +40,26 @@ function Get-GiteaValue {
                 return ,$value
             }
             return $value
+        }
+    }
+
+    return $null
+}
+
+function Get-GiteaObjectValue {
+    param(
+        [AllowNull()][object]$Object,
+        [string]$Name
+    )
+
+    if (Test-GiteaDictionary $Object) {
+        return Get-GiteaValue -Dictionary $Object -Name $Name
+    }
+
+    if ($null -ne $Object -and $Object -is [System.Management.Automation.PSCustomObject]) {
+        $property = $Object.PSObject.Properties[$Name]
+        if ($null -ne $property) {
+            return ,$property.Value
         }
     }
 
@@ -316,7 +338,7 @@ function Test-GiteaPathConflicts {
         return
     }
 
-    $exclusiveNames = @('Server', 'Runner', 'Data', 'Database', 'State', 'Packages')
+    $exclusiveNames = @('Server', 'Runner', 'Data', 'Database', 'State', 'Packages', 'WinSW')
     for ($left = 0; $left -lt $exclusiveNames.Count; $left++) {
         $leftName = $exclusiveNames[$left]
         $leftPath = Get-GiteaValue -Dictionary $paths -Name $leftName
@@ -355,7 +377,7 @@ function Test-GiteaPathConflicts {
 
     $backupPath = Get-GiteaValue -Dictionary $paths -Name 'Backup'
     if (Test-GiteaAbsoluteWindowsPath $backupPath) {
-        foreach ($name in @('Server', 'Runner', 'Data', 'Database', 'State', 'Packages')) {
+        foreach ($name in @('Server', 'Runner', 'Data', 'Database', 'State', 'Packages', 'WinSW')) {
             $sourcePath = Get-GiteaValue -Dictionary $paths -Name $name
             if ((Test-GiteaAbsoluteWindowsPath $sourcePath) -and
                 ((Test-GiteaPathWithinRoot -Path $backupPath -Root $sourcePath) -or
@@ -437,7 +459,11 @@ function Test-GiteaConfiguration {
     param(
         [Parameter(Mandatory = $true)]
         [AllowNull()]
-        [object]$Configuration
+        [object]$Configuration,
+
+        [Parameter()]
+        [AllowNull()]
+        [object]$PackageManifest
     )
 
     $errors = New-Object 'System.Collections.Generic.List[object]'
@@ -456,8 +482,8 @@ function Test-GiteaConfiguration {
 
     $sectionRules = @(
         @{ Name = 'General'; Required = $true; Allowed = @('InstallationId', 'DeploymentMode', 'Environment') }
-        @{ Name = 'Paths'; Required = $true; Allowed = @('Root', 'Server', 'Runner', 'Data', 'Database', 'Backup', 'State', 'Packages') }
-        @{ Name = 'Download'; Required = $true; Allowed = @('Mode', 'OfflinePackagePath', 'VerifyHash') }
+        @{ Name = 'Paths'; Required = $true; Allowed = @('Root', 'Server', 'Runner', 'Data', 'Database', 'Backup', 'State', 'Packages', 'WinSW') }
+        @{ Name = 'Download'; Required = $true; Allowed = @('Mode', 'ManifestPath', 'OfflinePackagePath', 'VerifyHash') }
         @{ Name = 'Gitea'; Required = $true; Allowed = @('Version', 'Domain', 'RootUrl', 'HttpPort', 'RunMode') }
         @{ Name = 'Database'; Required = $true; Allowed = @('Engine', 'Host', 'Port', 'Name', 'User') }
         @{ Name = 'PostgreSQL'; Required = $false; Allowed = @('Version', 'InstallPath', 'DataPath', 'ListenAddress', 'ServiceName') }
@@ -465,7 +491,8 @@ function Test-GiteaConfiguration {
         @{ Name = 'Security'; Required = $true; Allowed = @('SecretProvider') }
         @{ Name = 'Admin'; Required = $true; Allowed = @('UserName', 'Email', 'PasswordMode') }
         @{ Name = 'Runner'; Required = $true; Allowed = @('Enabled', 'Version', 'DeploymentMode', 'Name', 'Labels', 'WorkDirectory') }
-        @{ Name = 'Service'; Required = $true; Allowed = @('Wrapper', 'WrapperVersion', 'GiteaServiceName', 'RunnerServiceName') }
+        @{ Name = 'WinSW'; Required = $true; Allowed = @('Version', 'ReleaseChannel') }
+        @{ Name = 'Service'; Required = $true; Allowed = @('Wrapper', 'Gitea', 'Runner') }
         @{ Name = 'Firewall'; Required = $true; Allowed = @('Enabled', 'AllowedRemoteAddresses', 'HttpPort', 'HttpsEnabled') }
         @{ Name = 'TLS'; Required = $true; Allowed = @('Mode', 'CertificatePath', 'PrivateKeyPath', 'TrustedCaPath', 'HttpsPort') }
         @{ Name = 'Backup'; Required = $true; Allowed = @('Enabled', 'RetentionCount', 'Encrypt') }
@@ -506,7 +533,7 @@ function Test-GiteaConfiguration {
 
     $paths = $sections['Paths']
     if ($null -ne $paths) {
-        foreach ($name in @('Root', 'Server', 'Runner', 'Data', 'Database', 'Backup', 'State', 'Packages')) {
+        foreach ($name in @('Root', 'Server', 'Runner', 'Data', 'Database', 'Backup', 'State', 'Packages', 'WinSW')) {
             Test-GiteaField $paths 'Paths' $name 'Path' $true $errors
         }
     }
@@ -514,6 +541,7 @@ function Test-GiteaConfiguration {
     $download = $sections['Download']
     if ($null -ne $download) {
         Test-GiteaEnumField $download 'Download' 'Mode' @('Online', 'Offline') $true $errors
+        Test-GiteaField $download 'Download' 'ManifestPath' 'Path' $true $errors
         Test-GiteaField $download 'Download' 'OfflinePackagePath' 'NullablePath' $false $errors
         Test-GiteaField $download 'Download' 'VerifyHash' 'Boolean' $true $errors
         if ((Get-GiteaValue $download 'Mode') -eq 'Offline' -and
@@ -753,29 +781,178 @@ function Test-GiteaConfiguration {
         }
     }
 
+    $winsw = $sections['WinSW']
+    if ($null -ne $winsw) {
+        Test-GiteaPinnedVersion $winsw 'WinSW' 'Version' $true $errors
+        Test-GiteaEnumField $winsw 'WinSW' 'ReleaseChannel' @('Stable', 'PreRelease') $false $errors
+    }
+
     $service = $sections['Service']
     if ($null -ne $service) {
         Test-GiteaEnumField $service 'Service' 'Wrapper' @('WinSW') $true $errors
-        Test-GiteaPinnedVersion $service 'Service' 'WrapperVersion' $true $errors
-        Test-GiteaField $service 'Service' 'GiteaServiceName' 'String' $true $errors
+        $serviceEntries = @{}
+        foreach ($serviceName in @('Gitea', 'Runner')) {
+            if (-not (Test-GiteaKey $service $serviceName)) {
+                Add-GiteaValidationError $errors "Service.$serviceName" 'Required section is missing.'
+                continue
+            }
+            $serviceEntry = Get-GiteaValue $service $serviceName
+            if (-not (Test-GiteaDictionary $serviceEntry)) {
+                Add-GiteaValidationError $errors "Service.$serviceName" 'Section must be a hashtable.'
+                continue
+            }
+            $serviceEntries[$serviceName] = $serviceEntry
+            Test-GiteaSectionKeys $serviceEntry "Service.$serviceName" @('Enabled', 'ServiceName', 'DisplayName', 'StartupType', 'WorkingDirectory') $errors
+            Test-GiteaField $serviceEntry "Service.$serviceName" 'Enabled' 'Boolean' $true $errors
+            Test-GiteaField $serviceEntry "Service.$serviceName" 'ServiceName' 'String' $true $errors
+            Test-GiteaField $serviceEntry "Service.$serviceName" 'DisplayName' 'String' $true $errors
+            Test-GiteaField $serviceEntry "Service.$serviceName" 'StartupType' 'String' $true $errors
+            Test-GiteaField $serviceEntry "Service.$serviceName" 'WorkingDirectory' 'Path' $true $errors
+        }
+
         $runnerEnabled = ((Test-GiteaDictionary $runner) -and (Get-GiteaValue $runner 'Enabled') -eq $true)
-        Test-GiteaField $service 'Service' 'RunnerServiceName' 'String' $runnerEnabled $errors
+        if ($serviceEntries.ContainsKey('Gitea') -and (Get-GiteaValue $serviceEntries['Gitea'] 'Enabled') -ne $true) {
+            Add-GiteaValidationError $errors 'Service.Gitea.Enabled' 'The Gitea service must be enabled.'
+        }
+        if ($serviceEntries.ContainsKey('Runner') -and
+            (Get-GiteaValue $serviceEntries['Runner'] 'Enabled') -ne $runnerEnabled) {
+            Add-GiteaValidationError $errors 'Service.Runner.Enabled' 'Must match Runner.Enabled.'
+        }
+        foreach ($serviceName in @('Gitea', 'Runner')) {
+            if (-not $serviceEntries.ContainsKey($serviceName) -or -not (Test-GiteaDictionary $paths)) {
+                continue
+            }
+
+            $pathName = if ($serviceName -eq 'Gitea') { 'Server' } else { 'Runner' }
+            $servicePath = Get-GiteaValue $serviceEntries[$serviceName] 'WorkingDirectory'
+            $expectedPath = Get-GiteaValue $paths $pathName
+            if ((Test-GiteaAbsoluteWindowsPath $servicePath) -and
+                (Test-GiteaAbsoluteWindowsPath $expectedPath) -and
+                -not [string]::Equals(
+                    (Resolve-GiteaPath -Path $servicePath),
+                    (Resolve-GiteaPath -Path $expectedPath),
+                    [System.StringComparison]::OrdinalIgnoreCase
+                )) {
+                Add-GiteaValidationError $errors "Service.$serviceName.WorkingDirectory" "Must match Paths.$pathName."
+            }
+        }
 
         $serviceNames = New-Object System.Collections.Generic.List[object]
-        if ((Get-GiteaValue $service 'GiteaServiceName') -is [string]) {
-            $serviceNames.Add([pscustomobject]@{ Path = 'Service.GiteaServiceName'; Value = (Get-GiteaValue $service 'GiteaServiceName') })
+        if ($serviceEntries.ContainsKey('Gitea') -and (Get-GiteaValue $serviceEntries['Gitea'] 'ServiceName') -is [string]) {
+            $serviceNames.Add([pscustomobject]@{
+                Path = 'Service.Gitea.ServiceName'
+                Value = (Get-GiteaValue $serviceEntries['Gitea'] 'ServiceName')
+            })
         }
-        if ($runnerEnabled -and (Get-GiteaValue $service 'RunnerServiceName') -is [string]) {
-            $serviceNames.Add([pscustomobject]@{ Path = 'Service.RunnerServiceName'; Value = (Get-GiteaValue $service 'RunnerServiceName') })
+        if ($runnerEnabled -and $serviceEntries.ContainsKey('Runner') -and
+            (Get-GiteaValue $serviceEntries['Runner'] 'ServiceName') -is [string]) {
+            $serviceNames.Add([pscustomobject]@{
+                Path = 'Service.Runner.ServiceName'
+                Value = (Get-GiteaValue $serviceEntries['Runner'] 'ServiceName')
+            })
         }
         if ($null -ne $postgreSql -and (Get-GiteaValue $postgreSql 'ServiceName') -is [string] -and
             [string]::Equals([string]$databaseEngine, 'PostgreSQL', [System.StringComparison]::OrdinalIgnoreCase)) {
             $serviceNames.Add([pscustomobject]@{ Path = 'PostgreSQL.ServiceName'; Value = (Get-GiteaValue $postgreSql 'ServiceName') })
         }
+
         for ($left = 0; $left -lt $serviceNames.Count; $left++) {
             for ($right = $left + 1; $right -lt $serviceNames.Count; $right++) {
                 if ([string]::Equals([string]$serviceNames[$left].Value, [string]$serviceNames[$right].Value, [System.StringComparison]::OrdinalIgnoreCase)) {
                     Add-GiteaValidationError $errors $serviceNames[$right].Path "Service name conflicts with $($serviceNames[$left].Path)."
+                }
+            }
+        }
+    }
+
+    if ($PSBoundParameters.ContainsKey('PackageManifest')) {
+        if ($null -eq $PackageManifest) {
+            Add-GiteaValidationError $errors 'Download.ManifestPath' 'Package manifest must be an object.'
+        }
+        else {
+            $manifestValidation = Test-GiteaPackageManifest -Manifest $PackageManifest
+            if (-not $manifestValidation.IsValid) {
+                Add-GiteaValidationError $errors 'Download.ManifestPath' "Package manifest is invalid: $($manifestValidation.Errors -join ' ')"
+            }
+            else {
+                $requestedPackages = New-Object System.Collections.Generic.List[object]
+                if ($null -ne $gitea -and (Get-GiteaValue $gitea 'Version') -is [string]) {
+                    $requestedPackages.Add([pscustomobject]@{
+                        Path = 'Gitea.Version'
+                        Name = 'gitea'
+                        Version = (Get-GiteaValue $gitea 'Version')
+                        ReleaseChannel = 'Stable'
+                    })
+                }
+                if ((Test-GiteaDictionary $runner) -and (Get-GiteaValue $runner 'Enabled') -eq $true -and
+                    (Get-GiteaValue $runner 'Version') -is [string]) {
+                    $requestedPackages.Add([pscustomobject]@{
+                        Path = 'Runner.Version'
+                        Name = 'runner'
+                        Version = (Get-GiteaValue $runner 'Version')
+                        ReleaseChannel = 'Stable'
+                    })
+                }
+                if ([string]::Equals([string]$databaseEngine, 'PostgreSQL', [System.StringComparison]::OrdinalIgnoreCase) -and
+                    $null -ne $postgreSql -and (Get-GiteaValue $postgreSql 'Version') -is [string]) {
+                    $requestedPackages.Add([pscustomobject]@{
+                        Path = 'PostgreSQL.Version'
+                        Name = 'postgresql'
+                        Version = (Get-GiteaValue $postgreSql 'Version')
+                        ReleaseChannel = 'Stable'
+                    })
+                }
+                if ($null -ne $winsw -and (Get-GiteaValue $winsw 'Version') -is [string]) {
+                    $releaseChannel = if ([string]::IsNullOrWhiteSpace([string](Get-GiteaValue $winsw 'ReleaseChannel'))) {
+                        'Stable'
+                    }
+                    else {
+                        [string](Get-GiteaValue $winsw 'ReleaseChannel')
+                    }
+                    $requestedPackages.Add([pscustomobject]@{
+                        Path = 'WinSW.Version'
+                        Name = 'winsw'
+                        Version = (Get-GiteaValue $winsw 'Version')
+                        ReleaseChannel = $releaseChannel
+                    })
+                }
+
+                $manifestPackages = Get-GiteaObjectValue -Object $PackageManifest -Name 'Packages'
+                foreach ($requestedPackage in $requestedPackages) {
+                    $matchingEntries = @(
+                        foreach ($manifestPackage in $manifestPackages) {
+                            if ([string]::Equals(
+                                [string](Get-GiteaObjectValue $manifestPackage 'Name'),
+                                $requestedPackage.Name,
+                                [System.StringComparison]::OrdinalIgnoreCase
+                            ) -and
+                            [string]::Equals(
+                                [string](Get-GiteaObjectValue $manifestPackage 'Version'),
+                                $requestedPackage.Version,
+                                [System.StringComparison]::Ordinal
+                            ) -and
+                            [string]::Equals(
+                                [string](Get-GiteaObjectValue $manifestPackage 'ReleaseChannel'),
+                                $requestedPackage.ReleaseChannel,
+                                [System.StringComparison]::OrdinalIgnoreCase
+                            ) -and
+                            [string]::Equals(
+                                [string](Get-GiteaObjectValue $manifestPackage 'Platform'),
+                                'windows',
+                                [System.StringComparison]::OrdinalIgnoreCase
+                            ) -and
+                            [string]::Equals(
+                                [string](Get-GiteaObjectValue $manifestPackage 'Architecture'),
+                                'amd64',
+                                [System.StringComparison]::OrdinalIgnoreCase
+                            )) {
+                                $manifestPackage
+                            }
+                        }
+                    )
+                    if ($matchingEntries.Count -ne 1) {
+                        Add-GiteaValidationError $errors $requestedPackage.Path 'No unique Windows amd64 package entry matches the configured version and release channel.'
+                    }
                 }
             }
         }
@@ -894,7 +1071,28 @@ function Import-GiteaConfiguration {
         throw "Failed to load PSD1 configuration file '$resolvedPath'."
     }
 
+    $winswConfiguration = Get-GiteaValue -Dictionary $configuration -Name 'WinSW'
+    if ((Test-GiteaDictionary $winswConfiguration) -and
+        -not (Test-GiteaKey -Dictionary $winswConfiguration -Name 'ReleaseChannel')) {
+        $winswConfiguration['ReleaseChannel'] = 'Stable'
+    }
+
     $validation = Test-GiteaConfiguration -Configuration $configuration
+    if (-not $validation.IsValid) {
+        $summary = ($validation.Errors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+        throw "Configuration validation failed: $summary"
+    }
+
+    $downloadConfiguration = Get-GiteaValue -Dictionary $configuration -Name 'Download'
+    $manifestPath = Get-GiteaValue -Dictionary $downloadConfiguration -Name 'ManifestPath'
+    try {
+        $packageManifest = Import-GiteaPackageManifest -Path $manifestPath
+    }
+    catch {
+        throw "Package manifest validation failed: $($_.Exception.Message)"
+    }
+
+    $validation = Test-GiteaConfiguration -Configuration $configuration -PackageManifest $packageManifest
     if (-not $validation.IsValid) {
         $summary = ($validation.Errors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
         throw "Configuration validation failed: $summary"
@@ -909,6 +1107,8 @@ function Import-GiteaConfiguration {
         @{ Section = 'Paths'; Name = 'Backup' }
         @{ Section = 'Paths'; Name = 'State' }
         @{ Section = 'Paths'; Name = 'Packages' }
+        @{ Section = 'Paths'; Name = 'WinSW' }
+        @{ Section = 'Download'; Name = 'ManifestPath' }
         @{ Section = 'Download'; Name = 'OfflinePackagePath' }
         @{ Section = 'PostgreSQL'; Name = 'InstallPath' }
         @{ Section = 'PostgreSQL'; Name = 'DataPath' }
@@ -925,6 +1125,17 @@ function Import-GiteaConfiguration {
             (Test-GiteaKey $section $pathValue.Name) -and
             $null -ne (Get-GiteaValue $section $pathValue.Name)) {
             Set-GiteaValue -Dictionary $section -Name $pathValue.Name -Value (Resolve-GiteaPath -Path (Get-GiteaValue $section $pathValue.Name))
+        }
+    }
+
+    $serviceConfiguration = Get-GiteaValue -Dictionary $configuration -Name 'Service'
+    foreach ($serviceName in @('Gitea', 'Runner')) {
+        $serviceEntry = Get-GiteaValue -Dictionary $serviceConfiguration -Name $serviceName
+        if ((Test-GiteaDictionary $serviceEntry) -and
+            (Test-GiteaKey -Dictionary $serviceEntry -Name 'WorkingDirectory')) {
+            Set-GiteaValue -Dictionary $serviceEntry -Name 'WorkingDirectory' -Value (
+                Resolve-GiteaPath -Path (Get-GiteaValue -Dictionary $serviceEntry -Name 'WorkingDirectory')
+            )
         }
     }
 

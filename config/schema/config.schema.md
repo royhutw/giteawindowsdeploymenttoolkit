@@ -24,6 +24,7 @@ The validator rejects unknown sections/properties so misspellings cannot be sile
 | `Paths.Backup` | string | Yes | Absolute path; must not be the only copy location on the source data disk |
 | `Paths.State` | string | Yes | Absolute path |
 | `Paths.Packages` | string | Yes | Absolute path; may be on disk or removed in online mode |
+| `Paths.WinSW` | string | Yes | Absolute path under `Paths.Root`; separate from Server, Runner, Data, Database, State, and Packages |
 
 All paths must be normalized, checked for conflicts, and constrained by DeploymentMode.
 
@@ -32,10 +33,15 @@ All paths must be normalized, checked for conflicts, and constrained by Deployme
 | Key | Type | Required | Allowed / Rules |
 |---|---|---|---|
 | `Download.Mode` | string | Yes | `Online`, `Offline` |
+| `Download.ManifestPath` | string | Yes | Absolute path to the single authoritative `packages.manifest.json`; required for both modes |
 | `Download.OfflinePackagePath` | string or null | Conditional | Required for `Offline`; must contain the complete pinned packages |
 | `Download.VerifyHash` | bool | Yes | Must be `true` for supported installation |
 
-Package manifest entries for Gitea, Runner, PostgreSQL, and WinSW must include version, platform, architecture, source, SHA-256, and download date.
+The package manifest is a versioned JSON lock file (`SchemaVersion: 2`) with a `Packages` array. Supported `Name` identifiers are `gitea`, `runner`, `postgresql`, and `winsw`. Every entry requires `Name`, `Version`, `ReleaseChannel`, `Platform`, `Architecture`, `Source`, `FileName`, and `SHA256`. These package facts must not be duplicated in PSD1 configuration. Online and Offline acquisition load and validate the same manifest, select the exact requested package identity, and verify acquired bytes against its SHA-256. The downloader does not rewrite the authoritative manifest.
+
+`ReleaseChannel` is `Stable` or `PreRelease`. A `PreRelease` entry must contain an `Approval` object with `ApprovedBy`, UTC `ApprovedAtUtc`, matching `PackageVersion`, matching `SHA256`, and a non-empty `Rationale`. Rationale must be sanitized and contain no secrets. Stable entries must not contain `Approval`. Unknown fields and duplicate package identities or file names are rejected. The approval record is an auditable record, not cryptographic proof of reviewer identity; the manifest must be reviewed through the project's authorized human approval process. An `ApprovalReference` in PSD1 is not an approval record.
+
+The current Config contract selects Windows `amd64` packages. No formal deployment is allowed unless every enabled/configured product version has exactly one matching, validated manifest entry. The repository does not yet contain production package entries because release versions, URLs, and hashes remain to be verified and approved.
 
 ## Gitea
 
@@ -115,14 +121,24 @@ Do not define `Admin.Password` in this file.
 
 For an enabled Windows Host Runner, the work directory must be under `Paths.Runner`, include the `windows-host` label, and must not use Linux/macOS labels. Service accounts, groups, and Windows service names must be distinct.
 
+## WinSW
+
+| Key | Type | Required | Allowed / Rules |
+|---|---|---|---|
+| `WinSW.Version` | string | Yes | Explicit pinned version; must match exactly one `winsw` entry in the package manifest |
+| `WinSW.ReleaseChannel` | string | No | `Stable` or `PreRelease`; defaults to `Stable`; `PreRelease` must match an approved manifest entry |
+
+The PSD1 does not contain WinSW URL, file name, SHA-256, or approval details. Those values belong only to the authoritative package manifest. The same manifest is validated for Online and Offline acquisition.
+
 ## Service
 
 | Key | Type | Required | Allowed / Rules |
 |---|---|---|---|
 | `Service.Wrapper` | string | Yes | `WinSW` |
-| `Service.WrapperVersion` | string | Yes | Explicit pinned version |
-| `Service.GiteaServiceName` | string | Yes | Unique Windows service name |
-| `Service.RunnerServiceName` | string | Conditional | Required when Runner is enabled |
+| `Service.Gitea` | hashtable | Yes | `Enabled`, `ServiceName`, `DisplayName`, `StartupType`, and `WorkingDirectory`; Gitea service must be enabled |
+| `Service.Runner` | hashtable | Yes | Same service fields; `Enabled` must match `Runner.Enabled` |
+
+`Service.Gitea.WorkingDirectory` must be the configured Server path; `Service.Runner.WorkingDirectory` must be the configured Runner path. Enabled service names must be unique, including the PostgreSQL service name when PostgreSQL is selected.
 
 ## Firewall
 
@@ -171,3 +187,5 @@ The validator must reject configurations that:
 - repeat a completed installation without an explicit operation mode.
 
 `Gitea.Config` performs structural and cross-section checks only. Host-dependent checks such as file existence, port availability, installed services, account state, ACLs, package contents, and installation-lock comparisons belong to preflight and state-management operations.
+
+`Import-GiteaConfiguration` additionally loads `Download.ManifestPath`, validates the full package manifest, and requires exact matching package entries for Gitea, enabled Runner, selected PostgreSQL, and WinSW. `Test-GiteaConfiguration` can perform the same cross-check when given a `PackageManifest` object; without one it only validates configuration structure and values.

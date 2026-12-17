@@ -7,8 +7,49 @@ function Get-ValidTestConfiguration {
     $configuration.Gitea.Version = '1.24.0'
     $configuration.PostgreSQL.Version = '16.4'
     $configuration.Runner.Version = '0.2.11'
-    $configuration.Service.WrapperVersion = '2.12.0'
+    $configuration.WinSW.Version = '2.12.0'
     return $configuration
+}
+
+function New-TestPackageEntry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Version,
+        [Parameter(Mandatory = $true)][string]$FileName,
+        [string]$ReleaseChannel = 'Stable'
+    )
+
+    return @{
+        Name = $Name
+        Version = $Version
+        ReleaseChannel = $ReleaseChannel
+        Platform = 'windows'
+        Architecture = 'amd64'
+        Source = "https://downloads.example.test/$FileName"
+        FileName = $FileName
+        SHA256 = ('a' * 64)
+    }
+}
+
+function Get-ValidTestPackageManifest {
+    return @{
+        SchemaVersion = 2
+        Packages = @(
+            (New-TestPackageEntry -Name 'gitea' -Version '1.24.0' -FileName 'gitea.exe')
+            (New-TestPackageEntry -Name 'runner' -Version '0.2.11' -FileName 'runner.exe')
+            (New-TestPackageEntry -Name 'postgresql' -Version '16.4' -FileName 'postgresql-installer.exe')
+            (New-TestPackageEntry -Name 'winsw' -Version '2.12.0' -FileName 'winsw.exe')
+        )
+    }
+}
+
+function Write-TestPackageManifest {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][object]$Manifest
+    )
+
+    Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $Manifest -Depth 10) -Encoding UTF8
 }
 
 Describe 'Test-GiteaConfiguration' {
@@ -19,6 +60,43 @@ Describe 'Test-GiteaConfiguration' {
 
         $result.IsValid | Should Be $true
         $result.Errors.Count | Should Be 0
+    }
+
+    It 'requires selected versions to match the authoritative package manifest' {
+        $configuration = Get-ValidTestConfiguration
+        $manifest = Get-ValidTestPackageManifest
+        $result = Test-GiteaConfiguration -Configuration $configuration -PackageManifest $manifest
+
+        $result.IsValid | Should Be $true
+        $result.Errors.Count | Should Be 0
+
+        $configuration.WinSW.Version = '2.13.0'
+        $mismatched = Test-GiteaConfiguration -Configuration $configuration -PackageManifest $manifest
+        $mismatched.IsValid | Should Be $false
+        (@($mismatched.Errors | Where-Object { $_.Path -eq 'WinSW.Version' })).Count | Should Be 1
+    }
+
+    It 'requires a matching approval record for a pre-release manifest selection' {
+        $configuration = Get-ValidTestConfiguration
+        $configuration.WinSW.ReleaseChannel = 'PreRelease'
+        $manifest = Get-ValidTestPackageManifest
+        $winsw = $manifest.Packages | Where-Object { $_.Name -eq 'winsw' }
+        $winsw.ReleaseChannel = 'PreRelease'
+        $winsw.Approval = @{
+            ApprovedBy = 'release-maintainer'
+            ApprovedAtUtc = '2026-01-02T03:04:05Z'
+            PackageVersion = '2.12.0'
+            SHA256 = $winsw.SHA256
+            Rationale = 'Pinned package passed the required disposable VM verification.'
+        }
+
+        $approved = Test-GiteaConfiguration -Configuration $configuration -PackageManifest $manifest
+        $approved.IsValid | Should Be $true
+
+        $winsw.Approval.SHA256 = ('b' * 64)
+        $unapproved = Test-GiteaConfiguration -Configuration $configuration -PackageManifest $manifest
+        $unapproved.IsValid | Should Be $false
+        (@($unapproved.Errors | Where-Object { $_.Path -eq 'Download.ManifestPath' })).Count | Should Be 1
     }
 
     It 'accepts SQLite configuration without PostgreSQL connection or service settings' {
@@ -172,27 +250,70 @@ Describe 'Test-GiteaConfiguration' {
     It 'requires distinct enabled service account and service names' {
         $configuration = Get-ValidTestConfiguration
         $configuration.Accounts.RunnerService.UserName = $configuration.Accounts.GiteaService.UserName
-        $configuration.Service.RunnerServiceName = $configuration.Service.GiteaServiceName
+        $configuration.Service.Runner.ServiceName = $configuration.Service.Gitea.ServiceName
 
         $result = Test-GiteaConfiguration -Configuration $configuration
 
         (@($result.Errors | Where-Object { $_.Path -eq 'Accounts.RunnerService.UserName' })).Count | Should Be 1
-        (@($result.Errors | Where-Object { $_.Path -eq 'Service.RunnerServiceName' })).Count | Should Be 1
+        (@($result.Errors | Where-Object { $_.Path -eq 'Service.Runner.ServiceName' })).Count | Should Be 1
+    }
+
+    It 'rejects obsolete flat service fields and SHA-256 duplicated in PSD1' {
+        $configuration = Get-ValidTestConfiguration
+        $configuration.Service.WrapperVersion = '2.12.0'
+        $configuration.WinSW.SHA256 = 'a' * 64
+        $configuration.WinSW.ApprovalReference = 'review-123'
+
+        $result = Test-GiteaConfiguration -Configuration $configuration
+
+        $result.IsValid | Should Be $false
+        (@($result.Errors | Where-Object { $_.Path -eq 'Service.WrapperVersion' })).Count | Should Be 1
+        (@($result.Errors | Where-Object { $_.Path -eq 'WinSW.SHA256' })).Count | Should BeGreaterThan 0
+        (@($result.Errors | Where-Object { $_.Path -eq 'WinSW.ApprovalReference' })).Count | Should Be 1
     }
 }
 
 Describe 'Import-GiteaConfiguration' {
     It 'loads, validates, and normalizes configured paths' {
         $path = Join-Path $TestDrive 'valid-config.psd1'
+        $manifestPath = Join-Path $TestDrive 'packages.manifest.json'
+        Write-TestPackageManifest -Path $manifestPath -Manifest (Get-ValidTestPackageManifest)
         $text = Get-Content -LiteralPath $examplePath -Raw
         $text = $text.Replace('PINNED_VERSION', '1.24.0')
+        $text = $text.Replace('PINNED_POSTGRESQL_VERSION', '16.4')
         $text = $text.Replace('PINNED_RUNNER_VERSION', '0.2.11')
+        $text = $text.Replace('PINNED_WINSW_VERSION', '2.12.0')
+        $text = $text.Replace('C:\Gitea\Installer\packages.manifest.json', $manifestPath)
         Set-Content -LiteralPath $path -Value $text -Encoding UTF8
 
         $configuration = Import-GiteaConfiguration -Path $path
 
         $configuration.Paths.Root | Should Be ([System.IO.Path]::GetFullPath('C:\Gitea'))
         $configuration.Gitea.Version | Should Be '1.24.0'
+        $configuration.WinSW.ReleaseChannel | Should Be 'Stable'
+        $configuration.Download.ManifestPath | Should Be ([System.IO.Path]::GetFullPath($manifestPath))
+    }
+
+    It 'defaults an omitted WinSW release channel to Stable' {
+        $path = Join-Path $TestDrive 'stable-default-config.psd1'
+        $manifestPath = Join-Path $TestDrive 'stable-default-manifest.json'
+        Write-TestPackageManifest -Path $manifestPath -Manifest (Get-ValidTestPackageManifest)
+        $text = Get-Content -LiteralPath $examplePath -Raw
+        $text = $text.Replace('PINNED_VERSION', '1.24.0')
+        $text = $text.Replace('PINNED_POSTGRESQL_VERSION', '16.4')
+        $text = $text.Replace('PINNED_RUNNER_VERSION', '0.2.11')
+        $text = $text.Replace('PINNED_WINSW_VERSION', '2.12.0')
+        $text = $text.Replace('C:\Gitea\Installer\packages.manifest.json', $manifestPath)
+        $text = [System.Text.RegularExpressions.Regex]::Replace(
+            $text,
+            '(?m)^\s*ReleaseChannel = "Stable"\r?\n',
+            ''
+        )
+        Set-Content -LiteralPath $path -Value $text -Encoding UTF8
+
+        $configuration = Import-GiteaConfiguration -Path $path
+
+        $configuration.WinSW.ReleaseChannel | Should Be 'Stable'
     }
 
     It 'rejects malformed or invalid configuration before returning it' {
@@ -205,6 +326,30 @@ Describe 'Import-GiteaConfiguration' {
         }
 
         $thrown | Should Be $true
+    }
+
+    It 'rejects a missing authoritative package manifest' {
+        $path = Join-Path $TestDrive 'missing-manifest-config.psd1'
+        $text = Get-Content -LiteralPath $examplePath -Raw
+        $text = $text.Replace('PINNED_VERSION', '1.24.0')
+        $text = $text.Replace('PINNED_POSTGRESQL_VERSION', '16.4')
+        $text = $text.Replace('PINNED_RUNNER_VERSION', '0.2.11')
+        $text = $text.Replace('PINNED_WINSW_VERSION', '2.12.0')
+        $text = $text.Replace(
+            'C:\Gitea\Installer\packages.manifest.json',
+            (Join-Path $TestDrive 'not-present.json')
+        )
+        Set-Content -LiteralPath $path -Value $text -Encoding UTF8
+        $message = ''
+
+        try {
+            Import-GiteaConfiguration -Path $path
+        }
+        catch {
+            $message = $_.Exception.Message
+        }
+
+        $message | Should Match 'Package manifest validation failed: The package manifest file was not found'
     }
 
     It 'reports malformed PSD1 without echoing its contents' {

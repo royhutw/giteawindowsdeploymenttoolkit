@@ -84,8 +84,9 @@ PowerShell 指令與 PSD1 參數檔管理：
     Database、Repositories、Data、設定與安全金鑰必須視為同一個一致性備份集合。
 8.  **異機還原為設計需求。**
     不能依賴來源主機的絕對路徑、SID、使用者設定或本機秘密儲存。
-9.  **版本固定與可追溯。** 每個安裝套件都要記錄版本、來源
-    URL、SHA-256、架構及下載日期。
+9. **版本固定與可追溯。** 每個安裝套件都要由 Package Manifest
+    鎖定版本、來源 URL、檔名、SHA-256、平台及架構；實際取得時間另記錄
+    為稽核事件，不回寫或取代權威鎖定檔。
 10. **Copilot 不得猜測。** 遇到未確認的 Gitea CLI、Runner CLI、Service
     Wrapper 或 Windows
     權限行為，先查官方文件並建立測試，不可自行臆造參數。
@@ -117,18 +118,34 @@ PowerShell 指令與 PSD1 參數檔管理：
 
 Gitea Server 與 Runner 是獨立發布的產品，版本號不應假設同步。
 
-必須在 `config.psd1` 或經核准的版本鎖定檔中指定：
+`config.psd1` 只選擇產品版本；WinSW 可選擇 `ReleaseChannel`（省略時為
+`Stable`）。URL、檔名、平台、架構與 SHA-256 僅定義於唯一權威的
+Package Manifest，`Download.ManifestPath` 指向該 JSON 檔。不得在 PSD1
+重複保存套件來源、檔名或 SHA-256。
 
 -   Gitea Version
 -   Runner Version
 -   PostgreSQL Version
--   WinSW Version（固定版本；正式部署不得使用未核准的預發布版）
--   下載平台與架構（例如 Windows amd64）
--   每個套件的 SHA-256
+-   WinSW Version 及 ReleaseChannel（Stable 預設）
 -   必要時的官方簽章驗證資訊
 
-不可在正式安裝時無條件下載
-`latest`。應使用明確版本，並保留離線套件安裝能力。
+Package Manifest 使用 `SchemaVersion = 2`，並為每個套件記錄
+`Name`、`Version`、`ReleaseChannel`、`Platform`、`Architecture`、
+`Source`、`FileName` 及 `SHA256`。安裝設定中每個啟用產品版本都必須
+在 Manifest 中有且只有一筆相符項目。Online 與 Offline 必須載入同一
+Manifest、執行同一結構驗證，並對取得的 bytes 驗證同一 SHA-256；
+下載器不得改寫這份權威鎖定檔。未鎖定或未驗證的套件不得正式部署。
+不可在正式安裝時無條件下載 `latest`。
+
+Manifest 的 `ReleaseChannel` 為 `Stable` 或 `PreRelease`。PreRelease
+必須在 PSD1 明確指定版本與 `ReleaseChannel = "PreRelease"`，且該套件
+Manifest 項目必須有 `Approval` 記錄，至少包含 `ApprovedBy`、
+UTC `ApprovedAtUtc`、相符的 `PackageVersion`、相符的 `SHA256` 及
+`Rationale`。Stable 項目不得帶有 Approval。Approval 記錄必須經授權
+人員人工審核後才可進入正式 Manifest；`ApprovalReference` 字串本身
+不是核准證據。程式會驗證欄位完整性與版本/hash 一致性，但不宣稱能
+以此證明核准人的密碼學身分。Rationale 必須經清理，不得包含密碼、
+Token、私鑰或其他秘密。SHA-256 無論是否預發布都必須實際比對。
 
 **Runner 命名注意：** 不同 Runner 世代的執行檔與 CLI
 名稱可能不同。較新的官方文件使用 `gitea-runner`，舊版常見
@@ -146,7 +163,12 @@ Gitea Server 與 Runner 是獨立發布的產品，版本號不應假設同步�
 
 每個下載套件需驗證 SHA-256。若上游提供簽章或可驗證的發布證明，應一併驗證。SHA-256 若只是從同一個未驗證來源取得，只能偵測下載後損壞，不能單獨證明來源可信。
 
-**WinSW 版本政策：** Toolkit 必須鎖定明確的 WinSW Release、平台架構、下載 URL 與 SHA-256。預設拒絕預發布版本；若要採用預發布版，必須透過明確的設定選項及人工核准。不可在每次部署時自動追蹤 `latest`。WinSW 2.x 與 3.x 的命令列、設定 XML 及相容性應以選定 Release 的文件和實測為準，不可混用不同主版本的範例。
+**WinSW 版本政策：** Toolkit 必須在 Package Manifest 鎖定明確的 WinSW
+Release、平台架構、下載 URL 與 SHA-256。PSD1 預設為 Stable，不重複
+保存套件欄位。PreRelease 需明確選取版本、人工核准並匹配 Manifest
+核准記錄。不可在每次部署時自動追蹤 `latest`。WinSW 2.x 與 3.x 的
+命令列、設定 XML 及相容性應以選定 Release 的文件和實測為準，不可混用
+不同主版本的範例。
 
 ------------------------------------------------------------------------
 
@@ -295,15 +317,15 @@ C:\Gitea\
   區段         主要內容
   ------------ -------------------------------------------------------------
   General      Instance ID、Deployment Mode、環境標籤
-  Paths        Toolkit、Server、Runner、Data、Database、Backup、State 路徑
-  Download     Online / Offline、套件目錄、版本、Hash
+  Paths        Toolkit、Server、Runner、Data、Database、Backup、State、WinSW 路徑
+  Download     Online / Offline、Manifest 路徑、離線套件目錄
   Gitea        Domain、ROOT_URL、HTTP Port、Run Mode、版本
   Database     Engine、Host、Port、Database、DB User
   PostgreSQL   版本、安裝路徑、Data Path、Service、監聽設定
   Accounts     Gitea、PostgreSQL、Runner 的服務帳號設定
   Security     Secret Provider、金鑰產生與儲存策略
   Admin        Gitea 初始管理員 User、Email、密碼來源
-  WinSW        版本、下載模式、安裝路徑、SHA-256、預發布版政策
+  WinSW        版本及 ReleaseChannel（Stable 預設；套件欄位由 Manifest 提供）
   Service      Wrapper 選擇、服務名稱、啟動類型、復原設定與服務帳號
   Runner       是否安裝、部署位置、版本、名稱、Labels、工作目錄
   Firewall     啟用與否、Port、來源網段
@@ -331,10 +353,12 @@ C:\Gitea\
         Backup     = "D:\GiteaBackup"
         State      = "C:\Gitea\State"
         Packages   = "C:\Gitea\Installer\Packages"
+        WinSW      = "C:\Gitea\Tools\WinSW"
     }
 
     Download = @{
         Mode = "Online" # Online / Offline
+        ManifestPath = "C:\Gitea\Installer\packages.manifest.json"
         OfflinePackagePath = $null
         VerifyHash = $true
     }
@@ -355,7 +379,7 @@ C:\Gitea\
     }
 
     PostgreSQL = @{
-        Version = "PINNED_VERSION"
+        Version = "PINNED_POSTGRESQL_VERSION"
         InstallPath = "C:\Program Files\PostgreSQL"
         DataPath = "C:\Gitea\Database\PostgreSQL"
         ListenAddress = "127.0.0.1"
@@ -406,14 +430,8 @@ C:\Gitea\
     }
 
     WinSW = @{
-        Enabled = $true
         Version = "PINNED_WINSW_VERSION"
-        ReleaseChannel = "Stable" # Stable / PreRelease（PreRelease 必須人工核准）
-        DownloadMode = "Online" # Online / Offline
-        OfflinePackagePath = $null
-        InstallPath = "C:\Gitea\Tools\WinSW"
-        VerifyHash = $true
-        SHA256 = "PINNED_SHA256"
+        ReleaseChannel = "Stable" # Stable / PreRelease；PreRelease 必須有 Manifest 核准記錄
     }
 
     Service = @{
@@ -598,7 +616,7 @@ Preflight 不得修改既有服務、資料庫或目錄。
 -   Online 模式使用官方來源下載。
 -   Offline 模式使用指定 Package Path。
 -   驗證 Hash、版本、架構與檔案格式。
--   將套件資訊寫入 Package Manifest。
+-   依 Package Manifest 選取唯一版本／通道／平台／架構項目；Manifest 是唯讀的權威鎖定檔，不由下載流程更新。
 -   下載失敗不得留下半成品並誤標為成功。
 
 ### 7.3 Database 初始化
@@ -723,7 +741,7 @@ C:\Gitea\Services\Runner\GiteaRunner.xml
 
 以上是目錄示意；實際 Wrapper 執行檔是否需依 XML 檔名重新命名，必須依鎖定 WinSW 版本確認。不要直接覆蓋正在使用的 Wrapper Binary；升級時先停止服務、備份設定、部署新版本並執行驗證，失敗則回復舊版。
 
-離線部署時，離線套件目錄必須包含 WinSW Binary 及經核准的 SHA-256 清單。Toolkit 不得因找不到離線套件而靜默改成連網下載。
+離線部署時，離線套件目錄必須包含 Manifest 指定的檔名及套件 bytes；`Download.ManifestPath` 仍指向同一份已驗證權威 Manifest，SHA-256 從不改由離線目錄提供或覆蓋。Toolkit 不得因找不到離線套件而靜默改成連網下載。
 
 ### 8.3 Service 設定
 
@@ -1505,7 +1523,9 @@ Unit Test 不應要求真實安裝 PostgreSQL 或修改正式 Windows Service。
   Gitea                第一版鎖定版本
   Runner               第一版鎖定版本及 CLI 名稱
   PostgreSQL           第一版鎖定版本與安裝方式
-  WinSW                第一版鎖定 Release、主版本、授權、SHA-256 與 XML Schema 相容性
+  Package Manifest     首批正式版本、來源 URL、檔名及 SHA-256；需在人工審核後納入唯一權威 Manifest
+  WinSW                第一版鎖定 Release、主版本、授權及 XML Schema 相容性
+  PreRelease 核准      授權核准人名單與受保護 Manifest 變更流程；欄位驗證不提供核准人身分的密碼學證明
   Gitea Admin          選定版本的非互動建立帳號 CLI
   Runner Token         選定版本的 Instance-level Token 取得方式
   Runner Host Labels   最終命名與允許的 Repository

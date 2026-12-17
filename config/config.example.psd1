@@ -14,10 +14,12 @@
         Backup = "D:\GiteaBackup"
         State = "C:\Gitea\State"
         Packages = "C:\Gitea\Installer\Packages"
+        WinSW = "C:\Gitea\Tools\WinSW"
     }
 
     Download = @{
         Mode = "Online"
+        ManifestPath = "C:\Gitea\Installer\packages.manifest.json"
         OfflinePackagePath = $null
         VerifyHash = $true
     }
@@ -39,7 +41,7 @@
     }
 
     PostgreSQL = @{
-        Version = "PINNED_VERSION"
+        Version = "PINNED_POSTGRESQL_VERSION"
         InstallPath = "C:\Program Files\PostgreSQL"
         DataPath = "C:\Gitea\Database\PostgreSQL"
         ListenAddress = "127.0.0.1"
@@ -94,11 +96,27 @@
         WorkDirectory = "C:\Gitea\Runner\Work"
     }
 
+    WinSW = @{
+        Version = "PINNED_WINSW_VERSION"
+        ReleaseChannel = "Stable"
+    }
+
     Service = @{
         Wrapper = "WinSW"
-        WrapperVersion = "PINNED_VERSION"
-        GiteaServiceName = "Gitea"
-        RunnerServiceName = "GiteaRunner"
+        Gitea = @{
+            Enabled = $true
+            ServiceName = "Gitea"
+            DisplayName = "Gitea Server"
+            StartupType = "Automatic"
+            WorkingDirectory = "C:\Gitea\Server"
+        }
+        Runner = @{
+            Enabled = $true
+            ServiceName = "GiteaRunner"
+            DisplayName = "Gitea Actions Runner"
+            StartupType = "Automatic"
+            WorkingDirectory = "C:\Gitea\Runner"
+        }
     }
 
     Firewall = @{

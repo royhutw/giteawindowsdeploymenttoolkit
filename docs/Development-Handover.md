@@ -18,7 +18,7 @@
 - Install、Configure、Backup、Restore、Upgrade、Uninstall 必須是清楚分離的操作模式。
 - Gitea、PostgreSQL、Runner 使用不同服務身分；Runner 不應有 Gitea Data 或資料庫存取權。
 - 支援 Single Host 與 Separate Runner Host；Windows Host Runner **沒有 Job 隔離**。
-- 套件版本固定並記錄來源、SHA-256、平台、架構和日期；不得把同一來源的 hash 當成發布者身份證明。
+- 套件版本、來源、檔名、SHA-256、平台及架構由唯一 Package Manifest 鎖定；取得時間應另記錄為稽核事件，不回寫鎖定檔。不得把同一來源的 hash 當成發布者身份證明。
 
 預定入口腳本包括 `Install.ps1`、`Configure.ps1`、`Backup.ps1`、`Restore.ps1`、`Upgrade.ps1`、`Uninstall.ps1` 及 `Test-Deployment.ps1`，目前尚未實作。[README.md](../README.md) 所述「尚未加入實作模組」已落後於實際狀態，後續應更新。
 
@@ -29,9 +29,9 @@
 | 模組 | 目前功能 | 狀態 |
 |---|---|---|
 | [Gitea.Common](../modules/Gitea.Common/Gitea.Common.psm1) | 路徑正規化與詞法路徑包含檢查；冪等建目錄；不經 Shell 啟動外部程序、處理參數引用、逾時及結構化退出碼結果。 | **已實作、已單元測試。**輸出擷取需明確啟用，文件限制每個 stream 為 1 MiB。 |
-| [Gitea.Config](../modules/Gitea.Config/Gitea.Config.psm1) | 以 `Import-PowerShellDataFile` 載入 PSD1；檢查欄位、型別、版本、路徑、連接埠及跨欄位規則；正規化設定路徑；產生遮蔽敏感值的設定差異。 | **已實作、已單元測試。**不負責主機預檢或變更服務。 |
+| [Gitea.Config](../modules/Gitea.Config/Gitea.Config.psm1) | 以 `Import-PowerShellDataFile` 載入 PSD1；檢查欄位、型別、版本、路徑、連接埠及跨欄位規則；載入權威 Package Manifest 並比對選定產品版本／通道；正規化設定路徑；產生遮蔽敏感值的設定差異。 | **已實作、已單元測試。**Manifest 跨比對只接受目前 Windows amd64 選擇；不負責主機預檢或變更服務。 |
 | [Gitea.State](../modules/Gitea.State/Gitea.State.psm1) | 設定 hash、安裝狀態讀寫與轉移、retry-safe 續跑、install lock；JSON 使用同目錄暫存檔及原子替換。 | **已實作、已單元測試。**雜湊不是防竄改簽章；ACL 和操作級互斥尚未完成。詳見 [Gitea.State README](../modules/Gitea.State/README.md)。 |
-| [Gitea.Download](../modules/Gitea.Download/Gitea.Download.psm1) | Manifest 驗證、SHA-256 比對、線上／離線取得、暫存後驗證、拒絕覆寫既有不同檔案、`-WhatIf`、套件清單更新。 | **已實作、已單元測試；僅限此模組範圍。**不驗證發布者簽章或二進位檔真實版本／架構／格式。 |
+| [Gitea.Download](../modules/Gitea.Download/Gitea.Download.psm1) | Package Manifest schema v2 驗證及載入；依名稱、精確版本、通道、平台、架構選取項目；Online／Offline 共用同一 Manifest 與 SHA-256 驗證；暫存後驗證、拒絕覆寫不同檔案、`-WhatIf`。 | **已實作、已單元測試；僅限此模組範圍。**唯讀 Manifest 不含實際取得日期；不驗證發布者簽章或二進位檔真實版本／架構／格式。正式 release lock entries 尚未決定。 |
 | [Gitea.Database](../modules/Gitea.Database/Gitea.Database.psm1) | SQLite 資料庫路徑的唯讀前置檢查；驗證目錄存在、檔案路徑位於資料庫目錄內，回報目標是否已存在。 | **僅完成 SQLite path-preflight 切片並已單元測試。**不建立／開啟資料庫、不驗證 SQLite 格式或完整性，也不初始化 Gitea schema。 |
 | [Gitea.Server](../modules/Gitea.Server/Gitea.Server.psm1) | 唯讀檢查 Server／Data target 路徑，並回報 TCP port 是否出現在系統 active listener 清單。 | **僅完成 path／port preflight 切片並已單元測試。**不保留 port、不檢查服務、ACL、Gitea Binary 或版本相容性。 |
 | [Gitea.Logging](../modules/Gitea.Logging/Gitea.Logging.psm1) | 固定欄位的 JSON Lines Operational／Audit event、輸入 allowlist、固定錯誤摘要、`-WhatIf`。 | **已實作、已單元測試。**不建立日誌目錄、不設 ACL、不輪替；呼叫端負責路徑、保護、保留與同檔寫入序列化。 |
@@ -47,8 +47,9 @@
 - **Account：**只負責本機 group/user 建立與 membership；先寫 Audit 開始事件，logger 失敗時不開始修改。操作失敗不自動回滾已建立資源，安全重跑可續做。
 - **Database：**`Test-GiteaSQLiteDatabasePath` 僅檢查明確提供的絕對路徑、資料庫目錄／父目錄存在性、字面路徑包含關係及目標存在狀態；不碰資料庫內容，不代表目標已證實為 SQLite。
 - **Server：**`Test-GiteaServerTargetPaths` 僅觀察 Server／Data 兩個 target 的 absent／empty／non-empty 狀態；`Test-GiteaServerTcpPort` 僅查詢 active TCP listeners。非空路徑要求人工檢視；檔案衝突、路徑重疊及目標本身為 reparse point 會拒絕。Port 結果只是快照，不保證後續 bind 成功；這些都不是完整部署 Preflight。
-- **Download：**線上／離線取得、manifest／SHA-256 驗證及 no-clobber 已完成模組範圍實作；下載來源與二進位內容的可信度仍未驗證。
-- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **91 passed、0 failed**；測試不連線正式服務，Account 的 LocalAccounts 命令以 mock 取代。
+- **Download／Package Manifest：**Manifest schema v2 是只讀鎖定檔；Config 和 Download 共用其驗證，Online／Offline 都從同一份 Manifest 取得 URL、檔名及 hash。沒有寫入快取側的第二份權威清單。來源真偽、簽章及二進位內容仍未驗證。
+- **WinSW／Service Config：**PSD1 只選擇 WinSW Version 與 ReleaseChannel（預設 Stable）；服務設定採 Guide 定義的巢狀 `Service.Gitea`／`Service.Runner` 結構。尚未開始 `Gitea.WinSW` 安裝實作。
+- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **99 passed、0 failed**；下載測試用 mock，沒有實際網路下載；測試未連線正式服務。
 
 ## 4. 尚未完成的功能
 
@@ -64,6 +65,9 @@
 
 - 目標相容環境是 **Windows PowerShell 5.1**；PowerShell 7 可作額外相容性測試，不可成為第一版必要條件。
 - PSD1 設定須用 `Import-PowerShellDataFile`；未知欄位和未釘選的版本應拒絕。`latest` 禁止用於正式安裝。
+- `Download.ManifestPath` 指向唯一 Package Manifest（schema v2）；PSD1 不重複存放來源 URL、檔名或 SHA-256。正式設定載入必須通過 `Import-GiteaConfiguration` 的全 Manifest 驗證與已選產品比對。
+- WinSW `ReleaseChannel` 預設 Stable。PreRelease 必須明確選取版本並匹配 Manifest Approval（核准人、UTC 時間、套件版本、SHA-256、依據）；未知欄位及單獨的 `ApprovalReference` 不接受。程式驗證欄位與相符性，不會密碼學驗證核准人身分。
+- 目前尚無已核准的正式 package entries；不得把測試用 metadata 或文件佔位值用於部署。
 - 一般設定檔不能放密碼、Token、私鑰、Gitea `SECRET_KEY` 或 `INTERNAL_TOKEN`。
 - 已完成、既有或失敗的安裝狀態不可在一般 Install 流程中被重設；Resume 必須根據狀態及 retry-safe 資訊判定。
 - 不可在一般 Install 中切換 SQLite／PostgreSQL，也不可把 Restore、Upgrade 或 Uninstall 混成一般安裝動作。
@@ -108,8 +112,8 @@
 
 - Download 只檢查 HTTPS、host 存在，並拒絕 URL credentials、query 和 fragment；它**不確認 host 是官方或真正公開來源**。來源 URL 仍須人工審核，尤其 path 不應包含秘密。
 - Download 不驗證實際二進位版本、架構、檔案格式或簽章。Manifest 欄位只是預期值，不能代替內容驗證。
-- 若套件已成功驗 hash，但 manifest 寫入失敗，已驗證檔案可能留在快取而未登記；後續重跑可檢查並補登。
-- 同一快取目錄的 manifest 更新沒有跨程序互斥，呼叫端需序列化操作。
+- Package Manifest 只驗結構、來源 URL 形式及 SHA-256 格式；不認證 Manifest 作者、核准人身分或官方來源。Release URL/hash 需人工審核後才可納入正式 Manifest。
+- 取得時間目前不寫回 Package Manifest；尚未串接 Download acquisition event 到 Logging。
 - State 的 ACL、HMAC／簽章、操作級互斥和詳細安全日誌尚未實作。
 - 根據 [config.schema.md](../config/schema/config.schema.md)，Config 模組只做結構與跨欄位檢查；檔案存在、Port、服務、帳號、ACL、套件內容等主機檢查仍待 Preflight 實作。
 - [config.example.psd1](../config/config.example.psd1) 含 `PINNED_VERSION` 之類文件佔位值，**不是可直接部署的有效設定**。
@@ -124,7 +128,7 @@
 2. **決定並驗證 Service Logon Right 的實作方式與復原政策。**再將帳號 provision 與服務模組串接；維持模組職責和操作模式分離。
 3. **選定並驗證第一版 Gitea 版本及 SQLite 設定契約。**再實作 Gitea Server Binary、app.ini、schema 初始化、Admin 建立與健康檢查；不可猜測 Gitea CLI 或資料庫路徑行為。
 4. **建立 disposable VM 整合驗收。**驗證真實服務、ACL、重開機、自動啟動與安裝中斷續跑；不要用本機正式服務代替。
-5. **確認產品版本與正式來源後，補 Download 的來源信任、簽章或二進位內容驗證策略。**不要自行猜發布 URL 或 CLI 參數。
+5. **確認產品版本與正式來源後，建立並人工核准 Package Manifest entries。**不要猜 Release URL 或 SHA-256；之後再決定來源信任、簽章或二進位內容驗證策略。
 6. **更新根目錄 README 與模組／操作文件**，使文件狀態反映已實作範圍和已知限制。
 
 ## 9. 開發環境、相依套件及必要設定
@@ -144,12 +148,12 @@
 Invoke-Pester -Path .\tests\Unit
 ```
 
-最新完整單元測試在 PowerShell 5.1 和 PowerShell 7 各為 **91 passed、0 failed**；`git diff --check` 通過。線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組。
+最新完整單元測試在 Windows PowerShell 5.1 和 PowerShell 7 各為 **99 passed、0 failed**；線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組。
 
 **尚未安裝或驗證：**Gitea、Runner、PostgreSQL、WinSW 的正式版本與安裝設定。專案目前沒有可執行的端到端部署流程，也沒有可據以確認這些產品相容性的整合測試。
 
 ## 10. 接手開發時需要特別注意的事項
 
-本次交接紀錄檢視時，分支為 `master`，最新提交為 `b7c5f29`（Gitea.Server target path preflight）。本次尚未提交的修改涉及 `Gitea.Server.psd1`、`Gitea.Server.psm1`、`Gitea.Server/README.md`、`Gitea.Server.Tests.ps1`、Unit Tests README 與本文件。交接或換機時需同時保留這些工作區變更。
+本次規格與 Config／Download manifest foundation 修改尚未提交，涉及 `Guide.md`、`config.example.psd1`、`config.schema.md`、Gitea.Config／Gitea.Download 模組文件與程式碼、兩個對應 Unit 測試檔及本文件。不得只依賴 Git commit 保存這些工作區變更。
 
 換機或開始新工作時仍應先確認 `git status --short --branch`，再閱讀 [Guide.md](../Guide.md)、[設定 Schema](../config/schema/config.schema.md) 和對應模組文件；尤其不可把 README 的限制略過，也不要將 `PINNED_VERSION` 佔位設定當成實際部署參數。
