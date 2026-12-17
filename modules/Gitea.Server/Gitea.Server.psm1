@@ -83,6 +83,17 @@ function Get-GiteaServerDirectoryState {
     }
 }
 
+function Get-GiteaServerListeningTcpPorts {
+    try {
+        $properties = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $listeners = @($properties.GetActiveTcpListeners())
+        return [int[]]@($listeners | ForEach-Object { $_.Port })
+    }
+    catch {
+        throw 'Local TCP listeners could not be inspected.'
+    }
+}
+
 function Test-GiteaServerTargetPaths {
     [CmdletBinding()]
     param(
@@ -121,6 +132,30 @@ function Test-GiteaServerTargetPaths {
     }
 }
 
+function Test-GiteaServerTcpPort {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 65535)]
+        [int]$Port
+    )
+
+    try {
+        $listeningPorts = @(Get-GiteaServerListeningTcpPorts)
+    }
+    catch {
+        throw 'Local TCP listeners could not be inspected.'
+    }
+    $conflictCount = @($listeningPorts | Where-Object { $_ -eq $Port }).Count
+
+    return [pscustomobject]@{
+        Port = $Port
+        IsAvailable = ($conflictCount -eq 0)
+        ConflictingListenerCount = $conflictCount
+    }
+}
+
 Export-ModuleMember -Function @(
     'Test-GiteaServerTargetPaths'
+    'Test-GiteaServerTcpPort'
 )

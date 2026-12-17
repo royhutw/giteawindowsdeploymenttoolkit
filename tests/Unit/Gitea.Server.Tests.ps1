@@ -92,3 +92,56 @@ Describe 'Test-GiteaServerTargetPaths' {
         $thrown | Should Be $true
     }
 }
+
+Describe 'Test-GiteaServerTcpPort' {
+    It 'reports a port that is not in the active listener list as available' {
+        Mock Get-GiteaServerListeningTcpPorts -ModuleName Gitea.Server {
+            return @(3000, 5432)
+        }
+
+        $result = Test-GiteaServerTcpPort -Port 8080
+
+        $result.IsAvailable | Should Be $true
+        $result.ConflictingListenerCount | Should Be 0
+    }
+
+    It 'reports active listeners on the requested port without exposing endpoint details' {
+        Mock Get-GiteaServerListeningTcpPorts -ModuleName Gitea.Server {
+            return @(3000, 3000, 5432)
+        }
+
+        $result = Test-GiteaServerTcpPort -Port 3000
+
+        $result.IsAvailable | Should Be $false
+        $result.ConflictingListenerCount | Should Be 2
+        ($result.PSObject.Properties.Name -contains 'Listeners') | Should Be $false
+    }
+
+    It 'rejects ports outside the TCP port range' {
+        $thrown = $false
+        try {
+            Test-GiteaServerTcpPort -Port 65536
+        }
+        catch {
+            $thrown = $true
+        }
+
+        $thrown | Should Be $true
+    }
+
+    It 'reports listener inspection failures without exposing native details' {
+        Mock Get-GiteaServerListeningTcpPorts -ModuleName Gitea.Server {
+            throw 'sensitive endpoint details'
+        }
+
+        $thrown = $false
+        try {
+            Test-GiteaServerTcpPort -Port 3000
+        }
+        catch {
+            $thrown = $_.Exception.Message -eq 'Local TCP listeners could not be inspected.'
+        }
+
+        $thrown | Should Be $true
+    }
+}

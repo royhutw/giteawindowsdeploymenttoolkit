@@ -7,6 +7,7 @@
     PowerShellVersion = '5.1'
     FunctionsToExport = @(
         'Test-GiteaServerTargetPaths'
+        'Test-GiteaServerTcpPort'
     )
     CmdletsToExport = @()
     VariablesToExport = @()
