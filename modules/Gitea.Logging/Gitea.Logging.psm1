@@ -25,6 +25,8 @@ $script:AllowedActions = @(
     'InstallationFailed'
     'PackageDownloaded'
     'PackageHashVerified'
+    'AccountProvisioningStarted'
+    'ServiceGroupCreated'
     'ServiceAccountCreated'
     'ServiceAccountModified'
     'GroupMembershipChanged'

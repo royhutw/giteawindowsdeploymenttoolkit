@@ -43,6 +43,22 @@ Describe 'Write-GiteaLogEvent' {
         $line | Should Match '"TimestampUtc":"[^"]+Z"'
     }
 
+    It 'accepts account provisioning audit actions' {
+        $path = Join-Path $TestDrive 'account-events.jsonl'
+        $parameters = New-TestLogEventParameters -Path $path
+        $parameters.Action = 'ServiceGroupCreated'
+        $parameters.TargetResource = 'Group'
+        $parameters.Result = 'Completed'
+
+        $result = Write-GiteaLogEvent @parameters
+        $entry = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+
+        $result.Written | Should Be $true
+        $entry.Action | Should Be 'ServiceGroupCreated'
+        $entry.TargetResource | Should Be 'Group'
+        $entry.Result | Should Be 'Completed'
+    }
+
     It 'uses a fixed safe summary for a failed event and appends without replacing earlier events' {
         $path = Join-Path $TestDrive 'append.jsonl'
         $parameters = New-TestLogEventParameters -Path $path
