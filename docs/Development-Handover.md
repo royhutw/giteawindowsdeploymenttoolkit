@@ -32,6 +32,7 @@
 | [Gitea.Config](../modules/Gitea.Config/Gitea.Config.psm1) | 以 `Import-PowerShellDataFile` 載入 PSD1；檢查欄位、型別、版本、路徑、連接埠及跨欄位規則；正規化設定路徑；產生遮蔽敏感值的設定差異。 | **已實作、已單元測試。**不負責主機預檢或變更服務。 |
 | [Gitea.State](../modules/Gitea.State/Gitea.State.psm1) | 設定 hash、安裝狀態讀寫與轉移、retry-safe 續跑、install lock；JSON 使用同目錄暫存檔及原子替換。 | **已實作、已單元測試。**雜湊不是防竄改簽章；ACL 和操作級互斥尚未完成。詳見 [Gitea.State README](../modules/Gitea.State/README.md)。 |
 | [Gitea.Download](../modules/Gitea.Download/Gitea.Download.psm1) | Manifest 驗證、SHA-256 比對、線上／離線取得、暫存後驗證、拒絕覆寫既有不同檔案、`-WhatIf`、套件清單更新。 | **已實作、已單元測試；僅限此模組範圍。**不驗證發布者簽章或二進位檔真實版本／架構／格式。 |
+| [Gitea.Database](../modules/Gitea.Database/Gitea.Database.psm1) | SQLite 資料庫路徑的唯讀前置檢查；驗證目錄存在、檔案路徑位於資料庫目錄內，回報目標是否已存在。 | **僅完成 SQLite path-preflight 切片並已單元測試。**不建立／開啟資料庫、不驗證 SQLite 格式或完整性，也不初始化 Gitea schema。 |
 | [Gitea.Logging](../modules/Gitea.Logging/Gitea.Logging.psm1) | 固定欄位的 JSON Lines Operational／Audit event、輸入 allowlist、固定錯誤摘要、`-WhatIf`。 | **已實作、已單元測試。**不建立日誌目錄、不設 ACL、不輪替；呼叫端負責路徑、保護、保留與同檔寫入序列化。 |
 | [Gitea.Account](../modules/Gitea.Account/Gitea.Account.psm1) | 冪等建立本機群組／帳號、確保 membership、以 SID 字串指定成員、Audit 整合、`-WhatIf`／`-Confirm`。 | **已實作、已單元測試。**不重設既有密碼；僅建立新帳號時接受呼叫端提供的 `SecureString`。 |
 
@@ -39,19 +40,20 @@
 
 ## 3. 最近完成的模組及進度
 
-最近完成的工作依序包括 **Gitea.Download、Gitea.Logging、Gitea.Account**：
+最近完成的工作依序包括 **Gitea.Download、Gitea.Logging、Gitea.Account、Gitea.Database SQLite path-preflight**：
 
 - **Logging：**JSON Lines，呼叫端明確提供路徑；模組不建立目錄、不管理 ACL 或輪替。欄位採固定 schema／allowlist，不接受自由文字、例外訊息、程序輸出或命令列。
 - **Account：**只負責本機 group/user 建立與 membership；先寫 Audit 開始事件，logger 失敗時不開始修改。操作失敗不自動回滾已建立資源，安全重跑可續做。
+- **Database：**`Test-GiteaSQLiteDatabasePath` 僅檢查明確提供的絕對路徑、資料庫目錄／父目錄存在性、字面路徑包含關係及目標存在狀態；不碰資料庫內容，不代表目標已證實為 SQLite。
 - **Download：**線上／離線取得、manifest／SHA-256 驗證及 no-clobber 已完成模組範圍實作；下載來源與二進位內容的可信度仍未驗證。
-- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **73 passed、0 failed**；測試不連線正式服務，Account 的 LocalAccounts 命令以 mock 取代。
+- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **80 passed、0 failed**；測試不連線正式服務，Account 的 LocalAccounts 命令以 mock 取代。
 
 ## 4. 尚未完成的功能
 
 依 [Guide.md](../Guide.md) 的模組規劃和現有檔案盤點：
 
-- **Phase 1 部分完成：**Config、Logging／Audit、State／Lock、Download、Account 已有模組實作；SQLite Gitea 安裝、Admin 建立、Windows Service、基本健康檢查及流程入口尚未完成。
-- **尚無實作檔的模組：**Gitea.Database、Gitea.Security、Gitea.Server、Gitea.Runner、Gitea.Service、Gitea.Firewall、Gitea.Backup、Gitea.Restore、Gitea.Report。這些目錄目前主要有 README／規格，而非 PowerShell 模組實作。
+- **Phase 1 部分完成：**Config、Logging／Audit、State／Lock、Download、Account，以及 Database 的 SQLite path-preflight 已有實作；SQLite 初始化、Gitea Admin 建立、Windows Service、基本健康檢查及流程入口尚未完成。
+- **尚無實作檔的模組：**Gitea.Security、Gitea.Server、Gitea.Runner、Gitea.Service、Gitea.Firewall、Gitea.Backup、Gitea.Restore、Gitea.Report。這些目錄目前主要有 README／規格，而非 PowerShell 模組實作。
 - **無安裝／操作入口腳本：**[scripts/](../scripts/) 尚未提供上述生命週期入口。
 - **未完成階段：**PostgreSQL 安裝與隔離、秘密管理和 ACL、Runner 註冊與服務、備份／還原／跨機遷移、HTTPS、升級與解除安裝。
 - **整合與遷移驗收未建立：**[Integration 測試說明](../tests/Integration/README.md) 和 [Migration 測試說明](../tests/Migration/README.md) 目前是測試用途說明，不是已完成的 VM 測試案例。
@@ -69,6 +71,7 @@
 - Logging 採 JSON Lines、呼叫端提供明確日誌路徑、模組不輪替；日誌 ACL 與保留策略尚由呼叫端負責。
 - Account 目前僅建立本機使用者／群組並加入 membership；新帳號密碼由呼叫端以 `SecureString` 提供，不設定 `PasswordNeverExpires`，不處理 Service Logon Right。
 - Account 實作目標涵蓋 Windows Server 2012 R2 64-bit 與 Windows 10 64-bit；這不等同已決定整個產品的 Windows 支援矩陣，亦未完成該等環境的 VM 整合驗證。
+- SQLite path-preflight 只做字面路徑檢查；資料庫目錄／目標 ACL、reparse point、SQLite 內容及 Gitea 版本相容性需由後續安全／初始化流程驗證。
 
 ## 6. 安全性要求及限制條件
 
@@ -88,6 +91,7 @@
 - [Gitea.Download README](../modules/Gitea.Download/README.md) 說明 SHA-256 只證明位元組符合提供的 hash；若 hash 與套件來自同一個未驗證來源，不能證明發布者身份。
 - [Gitea.Logging README](../modules/Gitea.Logging/README.md) 說明模組不驗證 caller 提供資料的來源、不設定日誌 ACL／保留政策，也不輪替；呼叫端不得透過其他通道傳入秘密。
 - [Gitea.Account README](../modules/Gitea.Account/README.md) 說明只檢查目標帳號／群組對內建 Administrators 的直接 membership，不檢查巢狀群組或其他特權群組；Service Logon Right、服務設定與目錄 ACL 尚未實作。
+- [Gitea.Database README](../modules/Gitea.Database/README.md) 說明 SQLite 前置檢查不建立或解析資料庫、不驗證 SQLite 完整性、不套用 ACL，也不解析 junction／symbolic link；PostgreSQL 安裝與連線測試未實作。
 
 ## 7. 已知問題、Bug 與尚未解決的議題
 
@@ -114,7 +118,7 @@
 
 1. **在明確指定的 disposable VM 驗證 Account。**先確認 Windows Server 2012 R2／Windows 10 64-bit 上的 LocalAccounts cmdlet、SID membership 與中途失敗續跑；不要在開發主機建立真實帳號。
 2. **決定並驗證 Service Logon Right 的實作方式與復原政策。**再將帳號 provision 與服務模組串接；維持模組職責和操作模式分離。
-3. **依 Phase 1 繼續 SQLite 安裝切片。**先處理必要的 Server／Database／Service／Preflight 協作、Gitea Admin 建立及基本健康檢查；每次只交付 acceptance-sized 功能。
+3. **選定並驗證第一版 Gitea 版本及 SQLite 設定契約。**再實作 Gitea Server 的 schema 初始化、Admin 建立與健康檢查；不可猜測 Gitea CLI 或資料庫路徑行為。
 4. **建立 disposable VM 整合驗收。**驗證真實服務、ACL、重開機、自動啟動與安裝中斷續跑；不要用本機正式服務代替。
 5. **確認產品版本與正式來源後，補 Download 的來源信任、簽章或二進位內容驗證策略。**不要自行猜發布 URL 或 CLI 參數。
 6. **更新根目錄 README 與模組／操作文件**，使文件狀態反映已實作範圍和已知限制。
@@ -136,12 +140,12 @@
 Invoke-Pester -Path .\tests\Unit
 ```
 
-最新完整單元測試在 PowerShell 5.1 和 PowerShell 7 各為 **73 passed、0 failed**；`git diff --check` 通過。線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組。
+最新完整單元測試在 PowerShell 5.1 和 PowerShell 7 各為 **80 passed、0 failed**；`git diff --check` 通過。線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組。
 
 **尚未安裝或驗證：**Gitea、Runner、PostgreSQL、WinSW 的正式版本與安裝設定。專案目前沒有可執行的端到端部署流程，也沒有可據以確認這些產品相容性的整合測試。
 
 ## 10. 接手開發時需要特別注意的事項
 
-本次檢視時，分支為 `master`，工作樹乾淨（`git status --short --branch`）；最新提交為 `d03482c`（Gitea.Account），其前包含 `767aaab`（Gitea.Logging）與 `78d17d7`（Gitea.Download）。Download、Logging、Account 的模組檔與測試均已追蹤，不需依賴未提交工作區檔案轉移。
+本次交接紀錄檢視時，分支為 `master`，最新提交為 `648aeb4`（更新本交接文件）。本次新增 Database module / tests 尚未提交：`Gitea.Database.psd1`、`Gitea.Database.psm1`、`Gitea.Database.Tests.ps1`；修改 `Gitea.Database/README.md`、Unit Tests README 與本文件。交接或換機時需同時保留這些工作區變更。
 
 換機或開始新工作時仍應先確認 `git status --short --branch`，再閱讀 [Guide.md](../Guide.md)、[設定 Schema](../config/schema/config.schema.md) 和對應模組文件；尤其不可把 README 的限制略過，也不要將 `PINNED_VERSION` 佔位設定當成實際部署參數。
