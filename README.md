@@ -4,7 +4,7 @@ PowerShell 5.1 toolkit for repeatable, auditable Gitea Server and Gitea Actions 
 
 ## Repository Status
 
-This repository is currently in the specification and foundation phase. The implementation scripts and modules will be added incrementally after the architecture and test plan are approved.
+This repository is in the foundation phase. Several modules have tested, deliberately limited slices (configuration, logging, state, package acquisition, account setup, read-only preflight, and manifest-verified WinSW binary staging), but there is no end-to-end deployment flow or implemented lifecycle entry script. See the module READMEs and [Development Handover](docs/Development-Handover.md) for precise scope and known limitations.
 
 ## Specification
 

@@ -743,6 +743,8 @@ C:\Gitea\Services\Runner\GiteaRunner.xml
 
 離線部署時，離線套件目錄必須包含 Manifest 指定的檔名及套件 bytes；`Download.ManifestPath` 仍指向同一份已驗證權威 Manifest，SHA-256 從不改由離線目錄提供或覆蓋。Toolkit 不得因找不到離線套件而靜默改成連網下載。
 
+`Gitea.WinSW` 的目前基礎切片只將已由 Manifest 驗證的套件 bytes 複製到 `<DestinationRoot>\<Version>\`，並保留 Manifest 的原始 `FileName`；它不改名、不執行 Wrapper、不產生 XML，也不註冊或操作服務。上述版本特定行為須待選定 WinSW Release 並查核官方文件後才可實作。
+
 ### 8.3 Service 設定
 
 每個 Service 必須明確定義：
@@ -1191,7 +1193,7 @@ Backup: Not Yet Created
 
   Gitea.Runner                        Runner Binary、設定、Token、註冊、驗證
 
-  Gitea.WinSW                         WinSW 版本鎖定、下載、Hash 驗證、離線套件與 Wrapper Binary 管理
+  Gitea.WinSW                         依 Manifest 驗證 WinSW 套件並按版本落地原始檔名；不執行 Wrapper 或管理 Service
 
   Gitea.Service                       Gitea / Runner 的 WinSW XML 產生、服務安裝、帳號設定、啟停、狀態與復原
 
@@ -1352,7 +1354,7 @@ Copilot Instructions
 -   Account Module。
 -   SQLite Gitea 安裝。
 -   Gitea Admin 建立。
--   WinSW 下載／離線套件與 SHA-256 驗證。
+-   WinSW 套件取得（透過 Gitea.Download）、版本化落地與 SHA-256 驗證。
 -   Gitea WinSW XML 產生及設定驗證。
 -   Gitea Windows Service 安裝、啟停、狀態與健康檢查。
 
