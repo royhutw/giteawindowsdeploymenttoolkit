@@ -4,7 +4,7 @@
 
 **依據：**目前 repository、專案規格文件與交談中的開發／測試結果。
 
-**狀態：**Logging／Audit、Account 與 WinSW manifest-verified binary staging 已完成目前切片；端到端部署及 VM 整合驗收尚未完成。
+**狀態：**Logging／Audit、Account、WinSW manifest-verified binary staging 與 Service 唯讀狀態查詢已完成目前切片；端到端部署及 VM 整合驗收尚未完成。
 
 > 狀態用語：**已完成**表示模組範圍內已實作；**已驗證**表示有測試或檢查證據；**尚未測試**表示未在所述環境執行；**待確認**表示仍需決策或上游證據。
 
@@ -37,12 +37,13 @@
 | [Gitea.Logging](../modules/Gitea.Logging/Gitea.Logging.psm1) | 固定欄位的 JSON Lines Operational／Audit event、輸入 allowlist、固定錯誤摘要、`-WhatIf`。 | **已實作、已單元測試。**不建立日誌目錄、不設 ACL、不輪替；呼叫端負責路徑、保護、保留與同檔寫入序列化。 |
 | [Gitea.Account](../modules/Gitea.Account/Gitea.Account.psm1) | 冪等建立本機群組／帳號、確保 membership、以 SID 字串指定成員、Audit 整合、`-WhatIf`／`-Confirm`。 | **已實作、已單元測試。**不重設既有密碼；僅建立新帳號時接受呼叫端提供的 `SecureString`。 |
 | [Gitea.WinSW](../modules/Gitea.WinSW/Gitea.WinSW.psm1) | 從已驗證的 schema v2 Package Manifest 精確選取 WinSW Windows amd64 版本／通道，重驗 SHA-256，將原始檔名落地至版本目錄；冪等、no-clobber、`-WhatIf`。 | **僅完成 manifest-verified binary staging 切片並已單元測試。**不下載、不改名、不檢查二進位內容／簽章、不執行 WinSW、不產生 XML、不修改服務或 ACL。 |
+| [Gitea.Service](../modules/Gitea.Service/Gitea.Service.psm1) | 唯讀列舉本機 Windows Services，按名稱不分大小寫精確匹配，回傳服務存在狀態、目前狀態及是否可停止。 | **僅完成唯讀狀態查詢切片並已單元測試。**不讀取執行檔路徑或服務帳號，不控制／修改服務，不產生 XML 或呼叫 WinSW。 |
 
-其他實作細節見 [Gitea.Common README](../modules/Gitea.Common/README.md)、[Gitea.Config README](../modules/Gitea.Config/README.md)、[Gitea.State README](../modules/Gitea.State/README.md)、[Gitea.Download README](../modules/Gitea.Download/README.md)、[Gitea.Logging README](../modules/Gitea.Logging/README.md)、[Gitea.Account README](../modules/Gitea.Account/README.md)、[Gitea.WinSW README](../modules/Gitea.WinSW/README.md) 與 [Unit Tests README](../tests/Unit/README.md)。
+其他實作細節見 [Gitea.Common README](../modules/Gitea.Common/README.md)、[Gitea.Config README](../modules/Gitea.Config/README.md)、[Gitea.State README](../modules/Gitea.State/README.md)、[Gitea.Download README](../modules/Gitea.Download/README.md)、[Gitea.Logging README](../modules/Gitea.Logging/README.md)、[Gitea.Account README](../modules/Gitea.Account/README.md)、[Gitea.WinSW README](../modules/Gitea.WinSW/README.md)、[Gitea.Service README](../modules/Gitea.Service/README.md) 與 [Unit Tests README](../tests/Unit/README.md)。
 
 ## 3. 最近完成的模組及進度
 
-最近完成的工作依序包括 **Gitea.WinSW binary staging、Gitea.Download、Gitea.Logging、Gitea.Account、Gitea.Database SQLite path-preflight、Gitea.Server target-path preflight**：
+最近完成的工作依序包括 **Gitea.Service 唯讀狀態查詢、Gitea.WinSW binary staging、Gitea.Download、Gitea.Logging、Gitea.Account、Gitea.Database SQLite path-preflight、Gitea.Server target-path preflight**：
 
 - **Logging：**JSON Lines，呼叫端明確提供路徑；模組不建立目錄、不管理 ACL 或輪替。欄位採固定 schema／allowlist，不接受自由文字、例外訊息、程序輸出或命令列。
 - **Account：**只負責本機 group/user 建立與 membership；先寫 Audit 開始事件，logger 失敗時不開始修改。操作失敗不自動回滾已建立資源，安全重跑可續做。
@@ -50,14 +51,15 @@
 - **Server：**`Test-GiteaServerTargetPaths` 僅觀察 Server／Data 兩個 target 的 absent／empty／non-empty 狀態；`Test-GiteaServerTcpPort` 僅查詢 active TCP listeners。非空路徑要求人工檢視；檔案衝突、路徑重疊及目標本身為 reparse point 會拒絕。Port 結果只是快照，不保證後續 bind 成功；這些都不是完整部署 Preflight。
 - **Download／Package Manifest：**Manifest schema v2 是只讀鎖定檔；Config 和 Download 共用其驗證，Online／Offline 都從同一份 Manifest 取得 URL、檔名及 hash。沒有寫入快取側的第二份權威清單。來源真偽、簽章及二進位內容仍未驗證。
 - **WinSW staging／Service Config：**PSD1 只選擇 WinSW Version 與 ReleaseChannel（預設 Stable）；服務設定採 Guide 定義的巢狀 `Service.Gitea`／`Service.Runner` 結構。`Gitea.WinSW` 僅重驗 manifest hash 並將原始檔名複製至版本目錄，no-clobber、冪等且支援 `-WhatIf`；不下載、改名、執行 Wrapper、產生 XML 或管理 Service。
-- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **107 passed、0 failed**；WinSW Stable／已核准 PreRelease 測試僅使用暫存檔案，所有下載測試使用 mock，沒有實際網路下載；測試未連線正式服務。
+- **Service：**`Get-GiteaServiceStatus` 只讀取本機 Service 清單，回傳精簡狀態快照；錯誤摘要固定且不回傳原生服務物件。服務控制、設定和 WinSW 整合仍待特定 Release 查核。
+- **驗證：**最新完整 Unit suite 在 Windows PowerShell 5.1 與 PowerShell 7 各為 **112 passed、0 failed**。Service 測試 mock `Get-Service`，不修改服務；WinSW 測試僅用暫存檔案，下載測試使用 mock。
 
 ## 4. 尚未完成的功能
 
 依 [Guide.md](../Guide.md) 的模組規劃和現有檔案盤點：
 
-- **Phase 1 部分完成：**Config、Logging／Audit、State／Lock、Download、Account、WinSW manifest-verified binary staging，以及 Database／Server 的唯讀 path-preflight 已有實作；SQLite 初始化、Gitea Admin 建立、Windows Service、基本健康檢查及流程入口尚未完成。
-- **尚無實作檔的模組：**Gitea.Security、Gitea.Runner、Gitea.Service、Gitea.Firewall、Gitea.Backup、Gitea.Restore、Gitea.Report。這些目錄目前主要有 README／規格，而非 PowerShell 模組實作。
+- **Phase 1 部分完成：**Config、Logging／Audit、State／Lock、Download、Account、WinSW manifest-verified binary staging、Service 唯讀狀態查詢，以及 Database／Server 的唯讀 preflight 已有實作；SQLite 初始化、Gitea Admin 建立、Windows Service 管理、基本健康檢查及流程入口尚未完成。
+- **尚無 PowerShell 模組實作的目錄：**Gitea.Security、Gitea.Runner、Gitea.Firewall、Gitea.Backup、Gitea.Restore、Gitea.Report。這些目錄目前主要有 README／規格。
 - **無安裝／操作入口腳本：**[scripts/](../scripts/) 尚未提供上述生命週期入口。
 - **未完成階段：**PostgreSQL 安裝與隔離、秘密管理和 ACL、Runner 註冊與服務、備份／還原／跨機遷移、HTTPS、升級與解除安裝。
 - **整合與遷移驗收未建立：**[Integration 測試說明](../tests/Integration/README.md) 和 [Migration 測試說明](../tests/Migration/README.md) 目前是測試用途說明，不是已完成的 VM 測試案例。
@@ -81,6 +83,7 @@
 - Account 實作目標涵蓋 Windows Server 2012 R2 64-bit 與 Windows 10 64-bit；這不等同已決定整個產品的 Windows 支援矩陣，亦未完成該等環境的 VM 整合驗證。
 - SQLite path-preflight 只做字面路徑檢查；資料庫目錄／目標 ACL、reparse point、SQLite 內容及 Gitea 版本相容性需由後續安全／初始化流程驗證。
 - Server path／port preflight 是版本無關的唯讀切片；只檢查設定的最終 Server／Data 目錄是否為 reparse point，Port 只比對當下 active TCP listeners；不檢查 ancestor reparse point、ACL、services、installation state 或 package integrity，也不保留 port。
+- Service 目前只以 `Get-Service` 進行本機唯讀狀態快照；不代表服務可啟動或應用程式健康，也不執行啟停、安裝或設定。
 
 ## 6. 安全性要求及限制條件
 
@@ -103,6 +106,7 @@
 - [Gitea.Database README](../modules/Gitea.Database/README.md) 說明 SQLite 前置檢查不建立或解析資料庫、不驗證 SQLite 完整性、不套用 ACL，也不解析 junction／symbolic link；PostgreSQL 安裝與連線測試未實作。
 - [Gitea.Server README](../modules/Gitea.Server/README.md) 說明 Server 模組目前只做 path／active-port preflight；Binary、app.ini、schema、Admin 與健康檢查仍須等鎖定 Gitea 版本及驗證契約後再實作。
 - [Gitea.WinSW README](../modules/Gitea.WinSW/README.md) 說明目前只完成版本化 binary staging；WinSW release、簽章、CLI、XML、服務整合、ACL 及 upgrade／rollback 尚未驗證或實作。
+- [Gitea.Service README](../modules/Gitea.Service/README.md) 說明 Service 模組目前只提供唯讀本機狀態查詢；服務生命週期、WinSW XML／CLI、復原策略與 ACL 尚未實作。
 
 ## 7. 已知問題、Bug 與尚未解決的議題
 
@@ -126,7 +130,7 @@
 
 ## 8. 下一步建議執行的工作
 
-1. **選定並查核 WinSW Release 後再做版本特定整合。**先確認官方文件、CLI、檔名／XML 行為、授權及核准的 manifest hash，再於 disposable VM 驗證；在此之前不得加入 Wrapper 執行、改名、XML 或 Service 操作。
+1. **選定並查核 WinSW Release 後再做版本特定整合。**先確認官方文件、CLI、檔名／XML 行為、授權及核准的 manifest hash，再於 disposable VM 驗證；在此之前不得加入 Wrapper 執行、改名、XML 或任何服務變更操作。
 2. **在明確指定的 disposable VM 驗證 Account。**先確認 Windows Server 2012 R2／Windows 10 64-bit 上的 LocalAccounts cmdlet、SID membership 與中途失敗續跑；不要在開發主機建立真實帳號。
 3. **決定並驗證 Service Logon Right 的實作方式與復原政策。**再將帳號 provision 與服務模組串接；維持模組職責和操作模式分離。
 4. **選定並驗證第一版 Gitea 版本及 SQLite 設定契約。**再實作 Gitea Server Binary、app.ini、schema 初始化、Admin 建立與健康檢查；不可猜測 Gitea CLI 或資料庫路徑行為。
@@ -150,12 +154,12 @@
 Invoke-Pester -Path .\tests\Unit
 ```
 
-最新完整單元測試在 Windows PowerShell 5.1 和 PowerShell 7 各為 **107 passed、0 failed**；線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組；WinSW 測試只使用暫存檔案，未連接服務。
+最新完整單元測試在 Windows PowerShell 5.1 和 PowerShell 7 各為 **112 passed、0 failed**；線上下載測試用 mock，沒有實際網路下載；Account 測試 mock 所有 LocalAccounts cmdlet，未修改主機帳號或群組；Service 測試 mock `Get-Service`，未修改服務；WinSW 測試只使用暫存檔案，未連接服務。
 
 **尚未安裝或驗證：**Gitea、Runner、PostgreSQL、WinSW 的正式版本與安裝設定。專案目前沒有可執行的端到端部署流程，也沒有可據以確認這些產品相容性的整合測試。
 
 ## 10. 接手開發時需要特別注意的事項
 
-目前工作樹尚未提交。`git status --short --branch` 顯示分支為 `master`，已修改 `Guide.md`、`README.md`、本文件及 `tests/Unit/README.md`；尚未追蹤 `modules/Gitea.WinSW/` 與 `tests/Unit/Gitea.WinSW.Tests.ps1`。不要還原或覆蓋這些變更，尤其 WinSW 模組與測試目前尚未追蹤，不能只依賴 Git commit 保存。
+目前工作樹尚未提交。分支為 `master`；本次新增 Gitea.Service 模組、單元測試與文件，並更新本交接紀錄及 Unit Tests README。執行 `git status --short --branch` 確認實際工作樹後再操作；不要還原或覆蓋任何既有或本次未提交的變更。
 
 換機或開始新工作時仍應先確認 `git status --short --branch`，再閱讀 [Guide.md](../Guide.md)、[設定 Schema](../config/schema/config.schema.md) 和對應模組文件；尤其不可把 README 的限制略過，也不要將 `PINNED_VERSION` 佔位設定當成實際部署參數。
